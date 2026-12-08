@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/icon.svg" width="140" alt="LiquidNFS app icon: a glass drop holding a server, floating on water"></p>
+<p align="center"><img src="docs/icon.png" width="180" alt="LiquidNFS app icon: a glass folder filled with blue liquid"></p>
 
 <h1 align="center">LiquidNFS</h1>
 
@@ -51,6 +51,7 @@ The liquid isn't a video. It's a Metal shader that bends light through the rim t
 
 - **NFSv4 first, NFSv3 when needed.** Automatic mode tries v4, which needs only port 2049, and falls back on its own.
 - **It finds your shares.** Type the server's address and tick the folders it offers. NFSv4-only servers don't publish a list, so there you type the path.
+- **Previews that don't wait.** Photos, videos, album covers and PDFs show what's inside. LiquidNFS reads the little preview cameras hide in each photo, so a 13 MB picture takes 128 KB of network. Turn them off per folder on slow links.
 - **It survives network changes.** Move between networks or wake from sleep, and what was mounted reconnects.
 - **Errors you can act on.** "Access denied by the server", and what to change on the server, instead of `MNT3ERR_ACCES`.
 - **Private.** No account, no analytics, no server of ours. English and Italian.
