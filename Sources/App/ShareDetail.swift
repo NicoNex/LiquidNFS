@@ -77,8 +77,7 @@ private struct ShareHero: View {
     @Binding var editing: Share?
 
     var body: some View {
-        LiquidTank(share, on: status.isOn, headroom: 150)
-            .animation(.liquid, value: status.isOn)
+        LiquidTank(share: share, on: status.isOn, headroom: 150)
             .frame(height: 440)
             .backgroundExtensionEffect()
             .overlay { content.padding(26).padding(.bottom, 28) }
@@ -129,12 +128,12 @@ private struct ShareHero: View {
                         #endif
                     }
                     .buttonStyle(.plain)
-                    .glassEffect(.clear.tint(share.hue.body.opacity(0.6)).interactive(), in: .capsule)
+                    .glassEffect(.clear.tint(share.hue.bodyColor.opacity(0.6)).interactive(), in: .capsule)
                     .glassEffectID("open", in: glass)
                 } else if case .failed = status {
                     Button { model.retry(share) } label: { Label("Try Again", systemImage: "arrow.clockwise").droplet() }
                         .buttonStyle(.plain)
-                        .glassEffect(.clear.tint(share.hue.body.opacity(0.6)).interactive(), in: .capsule)
+                        .glassEffect(.clear.tint(share.hue.bodyColor.opacity(0.6)).interactive(), in: .capsule)
                         .glassEffectID("open", in: glass)
                 }
             }

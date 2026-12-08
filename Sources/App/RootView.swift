@@ -31,7 +31,7 @@ struct EmptyShares: View {
 
     var body: some View {
         ZStack {
-            LiquidTank(level, on: true).ignoresSafeArea()
+            LiquidTank(share: level, on: true).ignoresSafeArea()
             VStack(spacing: 14) {
                 Image(systemName: "drop.fill").font(.system(size: 54)).symbolEffect(.breathe)
                     .accessibilityHidden(true)
@@ -221,7 +221,7 @@ private struct ShareCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)
         .frame(minHeight: width == .regular ? 380 : 190)
-        .background { LiquidTank(share, on: status.isOn, headroom: 64).animation(.liquid, value: status.isOn) }
+        .background { LiquidTank(share: share, on: status.isOn, headroom: 64) }
         .clipShape(.rect(cornerRadius: 34, style: .continuous))
         .contentShape(.rect(cornerRadius: 34))
         .accessibilityElement(children: .combine)
@@ -280,8 +280,8 @@ struct LevelBadge: View {
 
     var body: some View {
         GeometryReader { box in
-            share.hue.deep.overlay(alignment: .bottom) {
-                LinearGradient(colors: [share.hue.bright, share.hue.body], startPoint: .top, endPoint: .bottom)
+            share.hue.deepColor.overlay(alignment: .bottom) {
+                LinearGradient(colors: [share.hue.brightColor, share.hue.bodyColor], startPoint: .top, endPoint: .bottom)
                     .frame(height: box.size.height * max(0.1, share.capacity?.fraction ?? 0.3))
             }
         }

@@ -50,7 +50,7 @@ struct FileList: View {
     @ViewBuilder private func row(_ entry: NFSEntry) -> some View {
         let full = (path as NSString).appendingPathComponent(entry.name)
         if entry.isDirectory {
-            NavigationLink(value: full) { FileRow(entry: entry, tint: share.hue.body) }.buttonStyle(.plain)
+            NavigationLink(value: full) { FileRow(entry: entry, tint: share.hue.bodyColor) }.buttonStyle(.plain)
         } else {
             Button {
                 #if os(macOS)
@@ -58,7 +58,7 @@ struct FileList: View {
                 #else
                 opener.open(share, full, entry)
                 #endif
-            } label: { FileRow(entry: entry, tint: share.hue.body) }.buttonStyle(.plain)
+            } label: { FileRow(entry: entry, tint: share.hue.bodyColor) }.buttonStyle(.plain)
         }
     }
 }
