@@ -120,7 +120,7 @@ private struct ShareHero: View {
             HStack(spacing: 10) {
                 StatusPill(share: share, status: status).glassEffectID("status", in: glass)
                 if status.isOn {
-                    Button { Mounter.open(share) } label: {
+                    Button { model.open(share) } label: {
                         #if os(macOS)
                         Label("Open in Finder", systemImage: "folder.fill").droplet()
                         #else

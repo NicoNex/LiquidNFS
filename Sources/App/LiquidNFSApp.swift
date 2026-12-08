@@ -2,9 +2,10 @@ import SwiftUI
 
 @main
 struct LiquidNFSApp: App {
-    @State private var model = AppModel()
+    @State private var model = AppModel.shared
     @State private var tilt = Tilt()
     @Environment(\.scenePhase) private var phase
+    @State private var slept = false
 
     var body: some Scene {
         #if os(macOS)
@@ -25,9 +26,12 @@ struct LiquidNFSApp: App {
         .onChange(of: phase, initial: true) {
             if phase == .active {
                 tilt.start()
-                Task { await model.reconnect() }
+                // Connections die in the background, but not when Control Center merely covers the app.
+                if slept { Task { await model.reconnect() } }
+                slept = false
             } else {
                 tilt.stop()
+                if phase == .background { slept = true }
             }
         }
         #endif

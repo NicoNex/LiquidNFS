@@ -42,8 +42,11 @@ public struct Share: Codable, Identifiable, Hashable, Sendable {
 public enum ShareStore {
     public static let folder: URL = {
         #if os(iOS)
-        if let group = Bundle.main.object(forInfoDictionaryKey: "AppGroup") as? String,
-           let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) { return url }
+        // Sideloading tools rename the group and leave the new name in ALTAppGroups.
+        let info = Bundle.main.infoDictionary ?? [:]
+        for group in (info["ALTAppGroups"] as? [String] ?? []) + [info["AppGroup"] as? String ?? ""] {
+            if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) { return url }
+        }
         #endif
         let url = URL.applicationSupportDirectory.appending(path: "LiquidNFS")
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

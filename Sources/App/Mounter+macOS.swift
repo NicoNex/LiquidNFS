@@ -14,8 +14,8 @@ enum Mounter {
         return URL.homeDirectory.appending(path: "LiquidNFS").appending(path: safe.isEmpty ? share.id.uuidString : String(safe))
     }
 
-    /// Returns the protocol in use, like "NFSv4.1".
-    static func mount(_ share: Share, version: Int, servedPath: String) async throws -> String {
+    /// Returns the protocol in use, like "NFSv4.1", or nil when the share was mounted already.
+    static func mount(_ share: Share, version: Int, servedPath: String) async throws -> String? {
         let point = mountPoint(share)
         let host = share.host.contains(":") ? "[\(share.host)]" : share.host
         guard !host.hasPrefix("-") else { throw Failure(errorDescription: String(localized: "Server unreachable")) }
@@ -25,7 +25,7 @@ enum Mounter {
         if version == 3 || share.version == .auto { tries.append(("3", share.export)) }
 
         if let source = mountedSource(at: point) {
-            if tries.contains(where: { "\(host):\($0.path)" == source }) { return "NFS" }
+            if tries.contains(where: { "\(host):\($0.path)" == source }) { return nil }
             throw Failure(errorDescription: String(localized: "Another disk is already mounted at \(point.path)."))
         }
         try FileManager.default.createDirectory(at: point, withIntermediateDirectories: true)
@@ -56,8 +56,8 @@ enum Mounter {
         rmdir(point.path) // never a recursive delete: if anything is still mounted here it would erase the server's files
     }
 
-    static func open(_ share: Share, path: String = "/") {
-        NSWorkspace.shared.open(mountPoint(share).appending(path: path))
+    @MainActor static func open(_ share: Share, path: String = "/") async throws {
+        _ = try await NSWorkspace.shared.open(mountPoint(share).appending(path: path), configuration: .init())
     }
 
     static func sharesChanged() {}

@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct FileList: View {
+    @Environment(AppModel.self) private var model
     let share: Share
     let path: String
 
@@ -54,7 +55,7 @@ struct FileList: View {
         } else {
             Button {
                 #if os(macOS)
-                Mounter.open(share, path: full)
+                model.open(share, path: full)
                 #else
                 opener.open(share, full, entry)
                 #endif

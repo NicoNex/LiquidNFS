@@ -116,7 +116,7 @@ struct MenuBarPanel: View {
                     }
                     Spacer()
                     if status.isOn {
-                        Button("Open in Finder", systemImage: "arrow.up.forward") { Mounter.open(share) }
+                        Button("Open in Finder", systemImage: "arrow.up.forward") { model.open(share) }
                             .labelStyle(.iconOnly).buttonStyle(.borderless)
                     }
                     MountToggle(share: share).controlSize(.small)

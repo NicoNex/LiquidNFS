@@ -11,13 +11,15 @@ final class AppModel {
         var isOn: Bool { if case .on = self { true } else { false } }
     }
 
+    static let shared = AppModel()
+
     private(set) var shares: [Share]
     private(set) var statuses: [Share.ID: Status] = [:]
     /// Something the user asked for went wrong outside a share's own card.
     var alert: String?
     @ObservationIgnored private let monitor = NWPathMonitor()
 
-    init() {
+    private init() {
         shares = Demo.isOn ? Demo.shares : ShareStore.load()
         if Demo.isOn {
             for share in shares { statuses[share.id] = share.mounted ? .on(Demo.version(share)) : .off }
@@ -48,7 +50,9 @@ final class AppModel {
 
     private func connect(_ id: Share.ID) async {
         guard let share = shares.first(where: { $0.id == id }), status(share) != .connecting else { return }
-        withAnimation(.smooth) { statuses[id] = .connecting }
+        // One that is already on stays so while it's checked, or its file list would blink.
+        let wasOn = status(share).isOn
+        if !wasOn { withAnimation(.smooth) { statuses[id] = .connecting } }
         if Demo.isOn {
             try? await Task.sleep(for: .seconds(0.8))
             withAnimation(.smooth) { statuses[id] = .on(Demo.version(share)) }
@@ -61,8 +65,8 @@ final class AppModel {
             let protocolName = try await Mounter.mount(share, version: version, servedPath: path)
             // Deleted or switched off while the server was answering.
             guard shares.first(where: { $0.id == id })?.mounted == true else { return try await Mounter.unmount(share) }
-            withAnimation(.smooth) { statuses[id] = .on(protocolName) }
-            if let found, found.total > 0 { withAnimation(.liquid) { update(id) { $0.capacity = found } } }
+            if protocolName != nil || !wasOn { withAnimation(.smooth) { statuses[id] = .on(protocolName ?? "NFS") } }
+            if let found, found.total > 0 { withAnimation(.smooth) { update(id) { $0.capacity = found } } }
         } catch {
             let hint = (error as? LocalizedError)?.recoverySuggestion
             withAnimation(.smooth) { statuses[id] = .failed(error.localizedDescription, hint: hint) }
@@ -137,7 +141,8 @@ final class AppModel {
     }
 }
 
-extension Animation {
-    /// A heavy liquid settling into its new level.
-    static let liquid = Animation.spring(duration: 1.6, bounce: 0.35)
+extension AppModel {
+    func open(_ share: Share, path: String = "/") {
+        Task { do { try await Mounter.open(share, path: path) } catch { alert = error.localizedDescription } }
+    }
 }

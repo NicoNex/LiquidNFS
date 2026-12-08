@@ -1,0 +1,81 @@
+# XcodeGen: only iOS and iPadOS need an Xcode project. The Mac app builds with SwiftPM.
+name: LiquidNFS
+options:
+  bundleIdPrefix: dev.liquidnfs
+  deploymentTarget: { iOS: "26.0" }
+  createIntermediateGroups: true
+packages:
+  NFSKit: { path: . }
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  LiquidNFS:
+    type: application
+    platform: iOS
+    sources: [Sources/App, Support/iOS/Assets.xcassets, Support/en.lproj, Support/it.lproj]
+    dependencies:
+      - { package: NFSKit, product: NFSKit }
+      - { target: Files }
+      - { target: Widgets }
+    info:
+      path: build/iOS/App-Info.plist
+      properties: &info
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: LiquidNFS
+        AppGroup: group.dev.liquidnfs
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIBackgroundModes: [audio]
+        NSLocalNetworkUsageDescription: LiquidNFS connects to the NFS servers you add.
+        ITSAppUsesNonExemptEncryption: false
+    entitlements:
+      path: build/iOS/App.entitlements
+      properties: &group
+        com.apple.security.application-groups: [group.dev.liquidnfs]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: dev.liquidnfs.app
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  Files:
+    type: app-extension
+    platform: iOS
+    sources: [Sources/FileProvider, Support/en.lproj, Support/it.lproj]
+    dependencies: [{ package: NFSKit, product: NFSKit }]
+    info:
+      path: build/iOS/Files-Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: LiquidNFS
+        AppGroup: group.dev.liquidnfs
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.fileprovider-nonui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FileProviderExtension
+          NSExtensionFileProviderDocumentGroup: group.dev.liquidnfs
+          NSExtensionFileProviderSupportsEnumeration: true
+    entitlements: { path: build/iOS/Files.entitlements, properties: *group }
+    settings: { PRODUCT_BUNDLE_IDENTIFIER: dev.liquidnfs.app.files }
+  Widgets:
+    type: app-extension
+    platform: iOS
+    sources: [Sources/Widgets, Sources/App/Hue.swift, Sources/App/MountAllIntent.swift, Support/en.lproj, Support/it.lproj]
+    dependencies: [{ package: NFSKit, product: NFSKit }]
+    info:
+      path: build/iOS/Widgets-Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: LiquidNFS
+        AppGroup: group.dev.liquidnfs
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+    entitlements: { path: build/iOS/Widgets.entitlements, properties: *group }
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: dev.liquidnfs.app.widgets
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGETS
+schemes:
+  LiquidNFS: { build: { targets: { LiquidNFS: all } }, run: { config: Debug } }
