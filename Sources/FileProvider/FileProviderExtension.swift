@@ -240,34 +240,14 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         }
     }
 
-    /// Cameras put a preview at the start of the photo: usually that's all that has to cross the network.
     private func thumbnail(_ identifier: NSFileProviderItemIdentifier, _ side: CGFloat) async throws -> Data? {
         let node = try node(identifier), path = try path(node)
-        guard UTType(filenameExtension: (path as NSString).pathExtension)?.conforms(to: .image) == true else { return nil }
-        func read(_ count: Int) async throws -> Data {
-            try await nfs { nfs in
-                let file = try await nfs.open(path)
-                let data = try? await nfs.read(file, at: 0, count: count)
-                try await nfs.close(file)
-                return data ?? Data()
-            }
-        }
-        func make(_ data: Data, _ always: Bool) -> Data? {
-            let options: [CFString: Any] = [
-                kCGImageSourceThumbnailMaxPixelSize: side, kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceCreateThumbnailFromImageAlways: always]
-            guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-                  always || CGImageSourceGetStatus(source) != .statusInvalidData,
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-            let out = NSMutableData()
-            guard let target = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-            CGImageDestinationAddImage(target, image, nil)
-            return CGImageDestinationFinalize(target) ? out as Data : nil
-        }
-        if let embedded = make(try await read(128 * 1024), false) { return embedded }
-        // shortcut: whole photo in memory, so big ones get no preview; stream them if that's ever missed
-        guard node.entry.size < 6_000_000 else { return nil }
-        return make(try await read(Int(node.entry.size)), true)
+        guard UTType(filenameExtension: (path as NSString).pathExtension)?.conforms(to: .image) == true,
+              let image = try await nfs({ try await $0.imageThumbnail(path, size: node.entry.size, side: side) }) else { return nil }
+        let out = NSMutableData()
+        guard let target = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(target, image, nil)
+        return CGImageDestinationFinalize(target) ? out as Data : nil
     }
 }
 

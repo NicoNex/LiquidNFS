@@ -24,6 +24,12 @@ public struct Share: Codable, Identifiable, Hashable, Sendable {
     public var gid: Int?
     public var readOnly = false
     public var mounted = false
+    /// Optional so that lists saved before it existed still load.
+    private var thumbnails: Bool?
+    public var showsThumbnails: Bool {
+        get { thumbnails ?? true }
+        set { thumbnails = newValue }
+    }
     /// Last known, so the interface has a level to show before the server answers.
     public var capacity: Capacity?
 
@@ -35,7 +41,7 @@ public struct Share: Codable, Identifiable, Hashable, Sendable {
     /// Same server settings: a live connection can be kept.
     public func connectsLike(_ other: Share) -> Bool {
         var copy = other
-        (copy.name, copy.mounted, copy.capacity) = (name, mounted, capacity)
+        (copy.name, copy.mounted, copy.capacity, copy.thumbnails) = (name, mounted, capacity, thumbnails)
         return copy == self
     }
 }

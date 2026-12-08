@@ -1,5 +1,7 @@
 import Foundation
 import NFSKit
+import SwiftUI
+import UniformTypeIdentifiers
 
 /// Made-up shares for screenshots and trying the app without a server: set LIQUIDNFS_DEMO=1.
 enum Demo {
@@ -27,6 +29,19 @@ enum Demo {
         case "Music": [folder("Ambient", 12), folder("Jazz", 40), file("Field Recording.flac", 0.21, 3)]
         default: [folder("Laptop", 1), folder("Server", 1)]
         }
+    }
+
+    /// A little sunset, different for each name.
+    @MainActor static func thumbnail(_ entry: NFSEntry, _ type: UTType) -> CGImage? {
+        guard type.conforms(to: .image) || type.conforms(to: .movie) else { return nil }
+        let seed = Double(entry.name.unicodeScalars.reduce(0) { ($0 * 31 + Int($1.value)) % 997 }) / 997
+        func color(_ shift: Double, _ brightness: Double) -> Color { Color(hue: (seed + shift).truncatingRemainder(dividingBy: 1), saturation: 0.65, brightness: brightness) }
+        return ImageRenderer(content: ZStack {
+            LinearGradient(colors: [color(0, 0.45), color(0.12, 0.95)], startPoint: .top, endPoint: .bottom)
+            Circle().fill(.white.opacity(0.85)).frame(width: 44).offset(x: seed * 60 - 30, y: -14)
+            Ellipse().fill(color(0.55, 0.4)).frame(width: 220, height: 90).offset(x: -40, y: 70)
+            Ellipse().fill(color(0.6, 0.25)).frame(width: 200, height: 80).offset(x: 60, y: 78)
+        }.frame(width: 160, height: 160)).cgImage
     }
 
     private static func entry(_ name: String, _ dir: Bool, _ gb: Double, _ days: Double) -> NFSEntry {

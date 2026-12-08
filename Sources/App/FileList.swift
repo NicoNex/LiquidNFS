@@ -24,7 +24,7 @@ struct FileList: View {
                 if entries.isEmpty { ContentUnavailableView("Empty folder", systemImage: "folder") }
                 ForEach(entries) { entry in
                     row(entry)
-                    Divider().padding(.leading, 52)
+                    Divider().padding(.leading, 58)
                 }
             } else {
                 ProgressView().padding(40)
@@ -51,7 +51,7 @@ struct FileList: View {
     @ViewBuilder private func row(_ entry: NFSEntry) -> some View {
         let full = (path as NSString).appendingPathComponent(entry.name)
         if entry.isDirectory {
-            NavigationLink(value: full) { FileRow(entry: entry, tint: share.hue.bodyColor) }.buttonStyle(.plain)
+            NavigationLink(value: full) { FileRow(share: share, path: full, entry: entry) }.buttonStyle(.plain)
         } else {
             Button {
                 #if os(macOS)
@@ -59,14 +59,18 @@ struct FileList: View {
                 #else
                 opener.open(share, full, entry)
                 #endif
-            } label: { FileRow(entry: entry, tint: share.hue.bodyColor) }.buttonStyle(.plain)
+            } label: { FileRow(share: share, path: full, entry: entry) }.buttonStyle(.plain)
         }
     }
 }
 
 private struct FileRow: View {
+    let share: Share
+    let path: String
     let entry: NFSEntry
-    let tint: Color
+    @ViewState private var thumbnail: CGImage?
+
+    private var isVideo: Bool { UTType(filenameExtension: (entry.name as NSString).pathExtension)?.conforms(to: .movie) == true }
 
     private var symbol: String {
         if entry.isDirectory { return "folder.fill" }
@@ -77,7 +81,7 @@ private struct FileRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(entry.isDirectory ? AnyShapeStyle(tint) : AnyShapeStyle(.secondary)).frame(width: 38)
+            icon.frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name).lineLimit(1).truncationMode(.middle)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
@@ -85,8 +89,29 @@ private struct FileRow: View {
             Spacer()
             if entry.isDirectory { Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary) }
         }
-        .padding(.vertical, 10).frame(minHeight: 44).contentShape(.rect)
+        .padding(.vertical, 7).contentShape(.rect)
         .accessibilityElement(children: .combine)
+        .task(id: entry) {
+            guard share.showsThumbnails else { return thumbnail = nil }
+            thumbnail = Thumbnails.shared.cached(share, path, entry)
+            guard thumbnail == nil, let image = await Thumbnails.shared.load(share, path, entry) else { return }
+            withAnimation(.smooth) { thumbnail = image }
+        }
+    }
+
+    @ViewBuilder private var icon: some View {
+        if let thumbnail {
+            Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
+                .frame(width: 44, height: 44)
+                .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.1)) }
+                .overlay {
+                    if isVideo { Image(systemName: "play.fill").font(.caption).foregroundStyle(.white).shadow(radius: 3) }
+                }
+                .transition(.opacity)
+        } else {
+            Image(systemName: symbol).font(.title3).foregroundStyle(entry.isDirectory ? AnyShapeStyle(share.hue.bodyColor) : AnyShapeStyle(.secondary))
+        }
     }
 
     private var detail: String {

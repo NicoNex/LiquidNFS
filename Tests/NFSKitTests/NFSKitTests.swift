@@ -70,3 +70,9 @@ func roundTripAgainstARealServer() async throws {
     await #expect(throws: NFSError.self) { try await nfs.stat(dir) }
     #expect(try await nfs.capacity().total >= 0)
 }
+
+@Test func sharesSavedByTheFirstVersionStillLoad() throws {
+    let saved = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"HDD","host":"nas","export":"/a","version":"v3","port":0,"readOnly":false,"mounted":true}]"#
+    let share = try JSONDecoder().decode([Share].self, from: Data(saved.utf8))[0]
+    #expect(share.showsThumbnails)
+}

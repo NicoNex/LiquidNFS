@@ -59,6 +59,7 @@ struct ShareEditor: View {
                 #endif
                 Section("Advanced") {
                     Toggle("Read only", isOn: $share.readOnly)
+                    Toggle("Show previews", isOn: $share.showsThumbnails)
                     Picker("Protocol", selection: $share.version) {
                         Text("Automatic").tag(NFSVersion.auto)
                         Text(verbatim: "NFSv4").tag(NFSVersion.v4)
