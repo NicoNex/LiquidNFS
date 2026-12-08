@@ -1,0 +1,280 @@
+import CNFS
+import Foundation
+
+public struct NFSEntry: Hashable, Identifiable, Sendable {
+    public let name: String
+    public let isDirectory: Bool
+    public let size: Int64
+    public let modified: Date
+    public var id: String { name }
+    public init(name: String, isDirectory: Bool, size: Int64, modified: Date) {
+        (self.name, self.isDirectory, self.size, self.modified) = (name, isDirectory, size, modified)
+    }
+}
+
+public struct NFSError: LocalizedError, Sendable {
+    public let code: Int32
+    public let message: String
+
+    public enum Kind: Sendable { case unreachable, denied, notFound, exists, readOnly, other }
+    public var kind: Kind {
+        let text = message.lowercased()
+        func has(_ words: String...) -> Bool { words.contains(where: text.contains) }
+        if has("timed out", "timeout", "unreachable", "refused", "failed to connect", "no route", "can not resolve", "invalid address", "closed")
+            || [ETIMEDOUT, ECONNREFUSED, EHOSTUNREACH, ENETUNREACH].contains(code) { return .unreachable }
+        if has("err_acces", "nfs4err_perm", "permission", "not accepted", "access denied", "err_wrongsec") || [EACCES, EPERM].contains(code) { return .denied }
+        if has("noent", "no such file") || code == ENOENT { return .notFound }
+        if code == EEXIST { return .exists }
+        if code == EROFS { return .readOnly }
+        return .other
+    }
+
+    public var errorDescription: String? {
+        switch kind {
+        case .unreachable: String(localized: "Server unreachable")
+        case .denied: String(localized: "Access denied by the server")
+        case .notFound: String(localized: "Not found on the server")
+        case .exists: String(localized: "An item with this name already exists")
+        case .readOnly: String(localized: "This share is read only")
+        case .other: message
+        }
+    }
+
+    public var recoverySuggestion: String? {
+        switch kind {
+        case .unreachable: String(localized: "Check the address, and that you're on the same network or VPN.")
+        case .denied: String(localized: "On the server, add “insecure” (non-privileged ports) to the export and allow this device's address.")
+        case .notFound: String(localized: "Check the shared path.")
+        default: nil
+        }
+    }
+}
+
+/// One connection to one export. libnfs runs its own service thread, so calls may overlap and it
+/// pipelines them on the socket. Calls block, so they run on `queue`, never on Swift's thread pool;
+/// closing is a barrier there and can't free the context under a running call.
+public final class NFSClient: @unchecked Sendable {
+    private var nfs: OpaquePointer?
+    private let queue = DispatchQueue(label: "nfs", qos: .userInitiated, attributes: .concurrent)
+    /// 3, or 4 for any NFSv4 dialect, then the path the server really serves.
+    public let majorVersion: Int
+    public let servedPath: String
+    public let readOnly: Bool
+
+    private init(_ nfs: OpaquePointer, version: Int32, path: String, readOnly: Bool) {
+        (self.nfs, majorVersion, servedPath, self.readOnly) = (nfs, version == 3 ? 3 : 4, path, readOnly)
+    }
+
+    deinit { if let nfs { Self.destroy(nfs) } }
+
+    public func close() {
+        queue.async(flags: .barrier) { [self] in
+            if let nfs { Self.destroy(nfs) }
+            nfs = nil
+        }
+    }
+
+    private static func destroy(_ nfs: OpaquePointer) {
+        nfs_mt_service_thread_stop(nfs)
+        nfs_umount(nfs)
+        nfs_destroy_context(nfs)
+    }
+
+    // MARK: Connecting
+
+    public static func connect(to share: Share, timeout: Int32 = 10_000) async throws -> NFSClient {
+        try await onThread { try connectNow(share, timeout) }
+    }
+
+    /// Paths the server's MOUNT service lists; NFSv4-only servers list none.
+    public static func exports(host: String, port: Int) async -> [String] {
+        (try? await onThread {
+            final class Box { var paths: [String] = [] }
+            let box = Box()
+            _ = cnfs_exports(host, Int32(port), 5000, { info, path in
+                Unmanaged<Box>.fromOpaque(info!).takeUnretainedValue().paths.append(String(cString: path!))
+            }, Unmanaged.passUnretained(box).toOpaque())
+            return box.paths.sorted()
+        }) ?? []
+    }
+
+    private static func onThread<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async { done.resume(with: Result(catching: work)) }
+        }
+    }
+
+    private static func connectNow(_ share: Share, _ timeout: Int32) throws -> NFSClient {
+        func attempt(_ dialect: Int32, _ path: String) throws -> NFSClient {
+            do { return try open(share, dialect, path, traverse: true, timeout) } catch let e as NFSError where e.message.contains("Procedure not available") {
+                // Userspace servers without MOUNT EXPORT can't do nested exports: mount them flat.
+                return try open(share, dialect, path, traverse: false, timeout)
+            }
+        }
+        func v4() throws -> NFSClient {
+            var first: Error?
+            for path in v4Candidates(share.export) {
+                do {
+                    do { return try attempt(NFS_V4_2, path) } catch let e as NFSError where e.message.contains("MINOR_VERS_MISMATCH") {
+                        return try attempt(4, path)
+                    }
+                } catch let e as NFSError where e.kind == .notFound { first = first ?? e }
+            }
+            throw first ?? NFSError(code: ENOENT, message: "No such file")
+        }
+        switch share.version {
+        case .v3: return try attempt(3, share.export)
+        case .v4: return try v4()
+        case .auto:
+            // v4 first: one port, so it gets through firewalls. A server that times out would only do it again on v3.
+            do { return try v4() } catch let e as NFSError where !e.message.lowercased().contains("timed out") {
+                return try attempt(3, share.export)
+            }
+        }
+    }
+
+    private static func open(_ share: Share, _ dialect: Int32, _ path: String, traverse: Bool, _ timeout: Int32) throws -> NFSClient {
+        guard let nfs = nfs_init_context() else { throw NFSError(code: ENOMEM, message: "Out of memory") }
+        nfs_set_timeout(nfs, timeout)
+        nfs_set_autoreconnect(nfs, 3) // bounded: a vanished server must fail calls, not hang them
+        if share.port > 0 {
+            nfs_set_nfsport(nfs, Int32(share.port))
+            nfs_set_mountport(nfs, Int32(share.port))
+        }
+        nfs_set_auto_traverse_mounts(nfs, traverse ? 1 : 0)
+        if let uid = share.uid { nfs_set_uid(nfs, Int32(clamping: uid)) }
+        if let gid = share.gid { nfs_set_gid(nfs, Int32(clamping: gid)) }
+        if share.readOnly { nfs_set_readonly(nfs, 1) }
+        var rc = nfs_set_version(nfs, dialect)
+        if rc == 0 { rc = nfs_mount(nfs, share.host, path) }
+        if rc == 0, nfs_mt_service_thread_start(nfs) != 0 { nfs_umount(nfs); rc = -EAGAIN }
+        guard rc == 0 else {
+            defer { nfs_destroy_context(nfs) }
+            throw error(nfs, rc)
+        }
+        return NFSClient(nfs, version: dialect, path: path, readOnly: share.readOnly)
+    }
+
+    /// NFSv4 paths start at the server's pseudo-root, so "/srv/nfs4/media" may be served as "/media".
+    static func v4Candidates(_ export: String) -> [String] {
+        let parts = export.split(separator: "/")
+        return parts.isEmpty ? ["/"] : parts.indices.map { "/" + parts[$0...].joined(separator: "/") }
+    }
+
+    private static func error(_ nfs: OpaquePointer, _ rc: Int32) -> NFSError {
+        let text = nfs_get_error(nfs).map { String(cString: $0) } ?? ""
+        return NFSError(code: -rc, message: text.isEmpty ? String(cString: strerror(-rc)) : text)
+    }
+
+    // MARK: Calls
+
+    @discardableResult
+    private func call<T: Sendable>(_ work: @escaping @Sendable (OpaquePointer) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { done in
+            queue.async { [self] in
+                done.resume(with: Result {
+                    guard let nfs else { throw NFSError(code: ENOTCONN, message: "Connection closed") }
+                    return try work(nfs)
+                })
+            }
+        }
+    }
+
+    @discardableResult
+    private static func check(_ nfs: OpaquePointer, _ rc: Int32) throws -> Int {
+        if rc < 0 { throw error(nfs, rc) }
+        return Int(rc)
+    }
+
+    public func list(_ path: String) async throws -> [NFSEntry] {
+        try await call { nfs in
+            var dir: OpaquePointer?
+            try Self.check(nfs, nfs_opendir(nfs, path, &dir))
+            defer { nfs_closedir(nfs, dir) }
+            var entries: [NFSEntry] = []
+            while let e = nfs_readdir(nfs, dir)?.pointee {
+                let name = String(cString: e.name)
+                guard name != ".", name != ".." else { continue }
+                entries.append(NFSEntry(
+                    name: name, isDirectory: mode_t(truncatingIfNeeded: e.mode) & S_IFMT == S_IFDIR, size: Int64(clamping: e.size),
+                    modified: Date(timeIntervalSince1970: Double(e.mtime.tv_sec) + Double(e.mtime_nsec) / 1e9)))
+            }
+            return entries
+        }
+    }
+
+    public func stat(_ path: String) async throws -> NFSEntry {
+        try await call { nfs in
+            var st = nfs_stat_64()
+            try Self.check(nfs, nfs_stat64(nfs, path, &st))
+            return NFSEntry(
+                name: (path as NSString).lastPathComponent, isDirectory: mode_t(truncatingIfNeeded: st.nfs_mode) & S_IFMT == S_IFDIR,
+                size: Int64(clamping: st.nfs_size),
+                modified: Date(timeIntervalSince1970: Double(st.nfs_mtime) + Double(st.nfs_mtime_nsec) / 1e9))
+        }
+    }
+
+    public func capacity() async throws -> Capacity {
+        try await call { nfs in
+            var fs = nfs_statvfs_64()
+            try Self.check(nfs, nfs_statvfs64(nfs, "/", &fs))
+            func bytes(_ blocks: UInt64) -> Int64 {
+                let (n, overflow) = blocks.multipliedReportingOverflow(by: fs.f_frsize)
+                return overflow ? .max : Int64(clamping: n)
+            }
+            return Capacity(total: bytes(fs.f_blocks), free: bytes(fs.f_bavail))
+        }
+    }
+
+    public func makeDirectory(_ path: String) async throws { try await call { try Self.check($0, nfs_mkdir($0, path)) } }
+    public func rename(_ from: String, to: String) async throws { try await call { try Self.check($0, nfs_rename($0, from, to)) } }
+    public func delete(_ path: String, isDirectory: Bool) async throws {
+        try await call { try Self.check($0, isDirectory ? nfs_rmdir($0, path) : nfs_unlink($0, path)) }
+    }
+
+    // MARK: Files
+
+    /// An open file. Close it with `close(_:)`; a connection being torn down frees it too.
+    public struct File: @unchecked Sendable { fileprivate let handle: OpaquePointer }
+
+    public func open(_ path: String, flags: Int32 = O_RDONLY) async throws -> File {
+        try await call { nfs in
+            var fh: OpaquePointer?
+            try Self.check(nfs, nfs_open2(nfs, path, flags, 0o644, &fh))
+            return File(handle: fh!)
+        }
+    }
+
+    public func close(_ file: File) async throws { try await call { try Self.check($0, nfs_close($0, file.handle)) } }
+
+    /// Fewer bytes than asked only at the end of the file.
+    public func read(_ file: File, at offset: Int64, count: Int) async throws -> Data {
+        try await call { nfs in
+            var data = Data(count: count)
+            var got = 0
+            while got < count {
+                let n = try data.withUnsafeMutableBytes {
+                    try Self.check(nfs, nfs_pread(nfs, file.handle, $0.baseAddress! + got, count - got, UInt64(offset) + UInt64(got)))
+                }
+                if n == 0 { break }
+                got += n
+            }
+            return got == count ? data : data.prefix(got)
+        }
+    }
+
+    public func write(_ file: File, at offset: Int64, _ data: Data) async throws {
+        try await call { nfs in
+            var sent = 0
+            while sent < data.count {
+                let n = try data.withUnsafeBytes {
+                    try Self.check(nfs, nfs_pwrite(nfs, file.handle, $0.baseAddress! + sent, data.count - sent, UInt64(offset) + UInt64(sent)))
+                }
+                guard n > 0 else { throw NFSError(code: EIO, message: "Short write") }
+                sent += n
+            }
+        }
+    }
+
+    public func sync(_ file: File) async throws { try await call { try Self.check($0, nfs_fsync($0, file.handle)) } }
+}

@@ -1,0 +1,57 @@
+import Foundation
+import Testing
+@testable import NFSKit
+
+@Test func v4PathsDropLeadingFolders() {
+    #expect(NFSClient.v4Candidates("/srv/nfs4/HDD") == ["/srv/nfs4/HDD", "/nfs4/HDD", "/HDD"])
+    #expect(NFSClient.v4Candidates("/") == ["/"])
+}
+
+@Test func errorsReadLikeErrors() {
+    #expect(NFSError(code: 13, message: "mount failed: MNT3ERR_ACCES").kind == .denied)
+    #expect(NFSError(code: 5, message: "RPC Packet not accepted by the server").kind == .denied)
+    #expect(NFSError(code: 2, message: "NFS4ERR_NOENT").kind == .notFound)
+    #expect(NFSError(code: 5, message: "Connection timed out").kind == .unreachable)
+}
+
+@Test func sharesKeepTheirConnectionOnlyWhenTheServerIsTheSame() {
+    var a = Share(); a.host = "nas"; a.export = "/a"
+    var b = a; b.name = "Renamed"; b.mounted = true
+    #expect(a.connectsLike(b))
+    b.export = "/b"
+    #expect(!a.connectsLike(b))
+}
+
+/// `make test-nfs` starts a server on this port and sets the variable.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NFS_TEST_PORT"] != nil))
+func roundTripAgainstARealServer() async throws {
+    var share = Share()
+    share.host = "127.0.0.1"; share.export = "/"; share.version = .v3
+    share.port = Int(ProcessInfo.processInfo.environment["NFS_TEST_PORT"]!)!
+    let nfs = try await NFSClient.connect(to: share)
+
+    let dir = "/t-\(UUID().uuidString)"
+    try await nfs.makeDirectory(dir)
+    let local = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let bytes = Data((0..<3_300_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 9) })
+    try bytes.write(to: local)
+
+    try await nfs.upload(local, to: dir + "/a.bin")
+    #expect(try await nfs.list(dir).map(\.name) == ["a.bin"])
+    #expect(try await nfs.stat(dir + "/a.bin").size == Int64(bytes.count))
+
+    let back = local.appendingPathExtension("back")
+    try await nfs.download(dir + "/a.bin", to: back)
+    #expect(try Data(contentsOf: back) == bytes)
+
+    let reader = try await BlockReader(client: nfs, path: dir + "/a.bin")
+    #expect(try await reader.read(at: 250_000, count: 1_000_000) == bytes[250_000..<1_250_000])
+    #expect(await reader.ahead > 1)
+    #expect(try await reader.read(at: Int64(bytes.count) - 10, count: 100) == bytes.suffix(10))
+
+    try await nfs.rename(dir + "/a.bin", to: dir + "/b.bin")
+    try await nfs.delete(dir + "/b.bin", isDirectory: false)
+    try await nfs.delete(dir, isDirectory: true)
+    await #expect(throws: NFSError.self) { try await nfs.stat(dir) }
+    #expect(try await nfs.capacity().total >= 0)
+}
