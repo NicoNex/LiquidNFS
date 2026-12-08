@@ -62,7 +62,7 @@ install: macos-app ## Copy the Mac app to /Applications
 
 SHOT_FLAGS := -Xswiftc -DSCREENSHOTS --scratch-path .build/screenshots
 # Through "open", so the window comes to the front and looks active. $(1) is the file, $(2) other variables.
-shot = @open -W -n build/shot.app --env LIQUIDNFS_SHOT=$(CURDIR)/$(1) $(foreach v,$(2),--env $(v)) --args -AppleLanguages '(en)' -AppleLocale en_US -ApplePersistenceIgnoreState YES
+shot = @open -W -n build/shot.app --env LIQUIDNFS_SHOT=$(CURDIR)/$(1) $(foreach v,$(2),--env $(v)) --stdout $(CURDIR)/build/shot.log --args -AppleLanguages '(en)' -AppleLocale en_US -ApplePersistenceIgnoreState YES
 screenshots: setup ## Retake the Mac screenshots in docs/ (needs ImageMagick and webp)
 	@swift build -c release --product LiquidNFS $(SHOT_FLAGS)
 	@mkdir -p build/shot.app/Contents/MacOS docs/screenshots && cp Support/macOS/Info.plist build/shot.app/Contents/
@@ -73,10 +73,10 @@ screenshots: setup ## Retake the Mac screenshots in docs/ (needs ImageMagick and
 	$(call shot,docs/screenshots/mac-light.png,LIQUIDNFS_DEMO=Photos LIQUIDNFS_LIGHT=1)
 	$(call shot,docs/screenshots/mac-music.png,LIQUIDNFS_DEMO=Music)
 	$(call shot,docs/screenshots/mac-editor.png,LIQUIDNFS_DEMO=editor)
-	@mkdir -p build/film
+	@mkdir -p build/film && rm -f build/film/*.png
 	$(call shot,build/film/%03d.png,LIQUIDNFS_DEMO=1)
-	@magick mogrify -resize 1000 build/film/*.png 2>/dev/null; img2webp -loop 0 -lossy -q 62 -m 6 -d 60 build/film/*.png -o docs/screenshots/liquid.webp >/dev/null
-	@for f in docs/screenshots/*.png; do magick $$f -strip -resize '1800>' -define png:compression-level=9 $$f; done
+	@img2webp -loop 0 -lossy -q 62 -m 6 -d 50 build/film/*.png -o docs/screenshots/liquid.webp >/dev/null
+	@for f in docs/screenshots/*.png; do magick $$f -profile '/System/Library/ColorSync/Profiles/sRGB Profile.icc' -strip -resize '1800>' -define png:compression-level=9 $$f; done
 
 test: setup ## Run the unit tests
 	@swift test $(TEST_FLAGS)

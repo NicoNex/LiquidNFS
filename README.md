@@ -22,7 +22,7 @@
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white">
 </p>
 
-<p align="center"><img src="docs/screenshots/liquid.webp" width="900" alt="LiquidNFS on the Mac: switching an NFS share off and on while the liquid glass reacts"></p>
+<p align="center"><img src="docs/screenshots/liquid.webp" width="900" alt="LiquidNFS on the Mac: switching an NFS share off and on while the liquid glass reacts, then browsing photos and music with previews"></p>
 
 Your NAS already shares its folders over NFS. Getting to them is the annoying part: on the Mac it takes a server address typed into a dialog or a line in Terminal, and the iPhone and iPad Files app doesn't speak NFS at all.
 

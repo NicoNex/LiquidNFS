@@ -73,6 +73,9 @@ private struct MacRoot: View {
             }
         }
         .sheet(item: $editing) { ShareEditor(share: $0).frame(width: 520, height: 560) }
+        #if SCREENSHOTS
+        .onReceive(NotificationCenter.default.publisher(for: Screenshots.show)) { selection = $0.object as? Share.ID }
+        #endif
     }
 }
 
