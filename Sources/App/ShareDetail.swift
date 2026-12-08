@@ -122,24 +122,23 @@ private struct ShareHero: View {
             HStack(spacing: 12) {
                 StatusPill(share: share, status: status).glassEffectID("status", in: glass)
                 if status.isOn {
-                    Button { model.open(share) } label: {
-                        #if os(macOS)
-                        Label("Open in Finder", systemImage: "folder.fill").droplet()
-                        #else
-                        Label("Open in Files", systemImage: "folder.fill").droplet()
-                        #endif
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.clear.tint(share.hue.bodyColor.opacity(0.6)).interactive(), in: .capsule)
-                    .glassEffectID("open", in: glass)
+                    #if os(macOS)
+                    action("Open in Finder", "folder.fill") { model.open(share) }
+                    #else
+                    action("Open in Files", "folder.fill") { model.open(share) }
+                    #endif
                 } else if case .failed = status {
-                    Button { model.retry(share) } label: { Label("Try Again", systemImage: "arrow.clockwise").droplet() }
-                        .buttonStyle(.plain)
-                        .glassEffect(.clear.tint(share.hue.bodyColor.opacity(0.6)).interactive(), in: .capsule)
-                        .glassEffectID("open", in: glass)
+                    action("Try Again", "arrow.clockwise") { model.setMounted(true, share) }
                 }
             }
         }
+    }
+
+    private func action(_ title: LocalizedStringKey, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Label(title, systemImage: symbol).droplet() }
+            .buttonStyle(.plain)
+            .glassEffect(.clear.tint(share.hue.bodyColor.opacity(0.6)).interactive(), in: .capsule)
+            .glassEffectID("action", in: glass)
     }
 }
 

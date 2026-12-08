@@ -27,11 +27,11 @@ struct RootView: View {
 
 struct EmptyShares: View {
     let add: () -> Void
-    @State private var level = Share()
+    @State private var sample = Share()
 
     var body: some View {
         ZStack {
-            LiquidTank(share: level, on: true).ignoresSafeArea()
+            LiquidTank(share: sample, on: true).ignoresSafeArea()
             VStack(spacing: 14) {
                 Image(systemName: "drop.fill").font(.system(size: 54)).symbolEffect(.breathe)
                     .accessibilityHidden(true)
@@ -56,7 +56,7 @@ private struct MacRoot: View {
     var body: some View {
         NavigationSplitView {
             List(selection: Binding { selected?.id } set: { selection = $0 }) {
-                ForEach(model.shares) { SidebarRow(share: $0).tag($0.id) }
+                ForEach(model.shares) { ShareLabel(share: $0, status: model.status($0)).padding(.vertical, 4).tag($0.id) }
             }
             .navigationSplitViewColumnWidth(min: 210, ideal: 240)
             .safeAreaBar(edge: .bottom) {
@@ -76,12 +76,11 @@ private struct MacRoot: View {
     }
 }
 
-private struct SidebarRow: View {
-    @Environment(AppModel.self) private var model
+private struct ShareLabel: View {
     let share: Share
+    let status: AppModel.Status
 
     var body: some View {
-        let status = model.status(share)
         HStack(spacing: 10) {
             LevelBadge(share: share, on: status.isOn)
             VStack(alignment: .leading, spacing: 1) {
@@ -89,7 +88,6 @@ private struct SidebarRow: View {
                 Text(summary(share, status)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
-        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
 }
@@ -109,11 +107,7 @@ struct MenuBarPanel: View {
             ForEach(model.shares) { share in
                 let status = model.status(share)
                 HStack(spacing: 10) {
-                    LevelBadge(share: share, on: status.isOn)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(share.name).fontWeight(.medium)
-                        Text(summary(share, status)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
+                    ShareLabel(share: share, status: status)
                     Spacer()
                     if status.isOn {
                         Button("Open in Finder", systemImage: "arrow.up.forward") { model.open(share) }

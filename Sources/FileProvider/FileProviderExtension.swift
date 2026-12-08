@@ -313,7 +313,8 @@ final class Enumerator: NSObject, NSFileProviderEnumerator, @unchecked Sendable 
     private func list(_ id: Int64) async throws -> [Item] {
         guard let path = try owner.nodes().path(id) else { throw NSFileProviderError(.noSuchItem) }
         let entries = try await owner.nfs { try await $0.list(path) }.filter { !$0.name.hasPrefix(".liquidnfs-") }
-        return try owner.nodes().replaceChildren(of: id, with: entries).map(owner.item)
+        let readOnly = try owner.share().readOnly // once: it reads a file
+        return try owner.nodes().replaceChildren(of: id, with: entries).map { Item(node: $0, readOnly: readOnly) }
     }
 
     func enumerateItems(for observer: NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {

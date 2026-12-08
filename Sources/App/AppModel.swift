@@ -46,8 +46,6 @@ final class AppModel {
 
     func setAll(_ on: Bool) { for share in shares where share.mounted != on { setMounted(on, share) } }
 
-    func retry(_ share: Share) { setMounted(true, share) }
-
     private func connect(_ id: Share.ID) async {
         guard let share = shares.first(where: { $0.id == id }), status(share) != .connecting else { return }
         // One that is already on stays so while it's checked, or its file list would blink.
