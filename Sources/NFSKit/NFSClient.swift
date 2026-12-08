@@ -15,6 +15,7 @@ public struct NFSEntry: Hashable, Identifiable, Sendable {
 public struct NFSError: LocalizedError, Sendable {
     public let code: Int32
     public let message: String
+    public init(code: Int32, message: String) { (self.code, self.message) = (code, message) }
 
     public enum Kind: Sendable { case unreachable, denied, notFound, exists, readOnly, other }
     public var kind: Kind {

@@ -1,0 +1,159 @@
+import NFSKit
+import SwiftUI
+
+struct ShareDetail: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let share: Share
+    @Binding var editing: Share?
+    @State private var confirmingDelete = false
+    @State private var folders: [String] = []
+
+    var body: some View {
+        #if os(macOS)
+        NavigationStack(path: $folders) { page.navigationDestination(for: String.self) { FolderPage(share: share, path: $0) } }
+        #else
+        page.navigationDestination(for: String.self) { FolderPage(share: share, path: $0) }
+        #endif
+    }
+
+    private var page: some View {
+        let status = model.status(share)
+        return ScrollView {
+            VStack(spacing: 0) {
+                ShareHero(share: share, status: status, editing: $editing)
+                Group { if status.isOn {
+                    FileList(share: share, path: "/").padding(.horizontal, 20).padding(.vertical, 16)
+                } else if case .failed(_, let hint?) = status {
+                    Text(hint).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420).padding(32)
+                } else if status == .off {
+                    ContentUnavailableView("Folder is off", systemImage: "moon.zzz", description: Text("Turn it on to see its files.")).padding(.vertical, 30)
+                } }
+                .frame(maxWidth: .infinity, minHeight: 120, alignment: .top)
+                .background(.background, in: .rect(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
+                .padding(.top, -28)
+            }
+        }
+        .ignoresSafeArea(edges: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .navigationTitle(share.name)
+        #if os(iOS)
+        .toolbarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .title) { EmptyView() } }
+        #else
+        .toolbar(removing: .title)
+        #endif
+        .toolbar {
+            #if os(macOS)
+            ToolbarSpacer(.flexible)
+            #endif
+            ToolbarItem(placement: .primaryAction) {
+                Menu("More", systemImage: "ellipsis") {
+                    Button("Edit", systemImage: "pencil") { editing = share }
+                    Button("Remove", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                }
+            }
+        }
+        .confirmationDialog("Remove “\(share.name)”?", isPresented: $confirmingDelete) {
+            Button("Remove", role: .destructive) {
+                Task {
+                    await model.delete(share)
+                    #if os(iOS)
+                    dismiss()
+                    #endif
+                }
+            }
+        } message: {
+            Text("Files on the server are not touched.")
+        }
+    }
+}
+
+private struct ShareHero: View {
+    @Environment(AppModel.self) private var model
+    @Namespace private var glass
+    let share: Share
+    let status: AppModel.Status
+    @Binding var editing: Share?
+
+    var body: some View {
+        LiquidTank(share, on: status.isOn, headroom: 150)
+            .animation(.liquid, value: status.isOn)
+            .frame(height: 440)
+            .backgroundExtensionEffect()
+            .overlay { content.padding(26).padding(.bottom, 28) }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading) {
+            Spacer().frame(height: 46)
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(share.name).font(.largeTitle.bold()).fontWidth(.expanded)
+                    Text(verbatim: share.address).opacity(0.85).textSelection(.enabled)
+                }
+                Spacer()
+                MountToggle(share: share).controlSize(.large)
+            }
+            Spacer()
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .bottom) { space; Spacer(minLength: 20); actions }
+                VStack(alignment: .leading, spacing: 16) { space; actions }
+            }
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+    }
+
+    @ViewBuilder private var space: some View {
+        if let capacity = share.capacity, status.isOn, case .on(let version) = status {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(capacity.used.formatted(.byteCount(style: .file)))
+                    .font(.system(size: 54, weight: .bold, design: .rounded)).contentTransition(.numericText())
+                Text("used of \(capacity.total.formatted(.byteCount(style: .file))) · \(version)")
+            }
+        }
+    }
+
+    /// Droplets: the actions flow out of the status pill when the share comes on, and back in when it goes.
+    private var actions: some View {
+        GlassEffectContainer(spacing: 24) {
+            HStack(spacing: 10) {
+                StatusPill(share: share, status: status).glassEffectID("status", in: glass)
+                if status.isOn {
+                    Button { Mounter.open(share) } label: {
+                        #if os(macOS)
+                        Label("Open in Finder", systemImage: "folder.fill").droplet()
+                        #else
+                        Label("Open in Files", systemImage: "folder.fill").droplet()
+                        #endif
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.clear.tint(share.hue.body.opacity(0.6)).interactive(), in: .capsule)
+                    .glassEffectID("open", in: glass)
+                } else if case .failed = status {
+                    Button { model.retry(share) } label: { Label("Try Again", systemImage: "arrow.clockwise").droplet() }
+                        .buttonStyle(.plain)
+                        .glassEffect(.clear.tint(share.hue.body.opacity(0.6)).interactive(), in: .capsule)
+                        .glassEffectID("open", in: glass)
+                }
+            }
+        }
+    }
+}
+
+private extension View {
+    func droplet() -> some View {
+        fontWeight(.semibold).padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 38).contentShape(.capsule)
+    }
+}
+
+struct FolderPage: View {
+    let share: Share
+    let path: String
+
+    var body: some View {
+        ScrollView { FileList(share: share, path: path).padding(20) }
+            .navigationTitle((path as NSString).lastPathComponent)
+    }
+}

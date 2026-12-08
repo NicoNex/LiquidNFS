@@ -1,0 +1,143 @@
+import Network
+import NFSKit
+import SwiftUI
+
+@MainActor @Observable
+final class AppModel {
+    enum Status: Equatable {
+        case off, connecting, on(String)
+        case failed(String, hint: String?)
+
+        var isOn: Bool { if case .on = self { true } else { false } }
+    }
+
+    private(set) var shares: [Share]
+    private(set) var statuses: [Share.ID: Status] = [:]
+    /// Something the user asked for went wrong outside a share's own card.
+    var alert: String?
+    @ObservationIgnored private let monitor = NWPathMonitor()
+
+    init() {
+        shares = Demo.isOn ? Demo.shares : ShareStore.load()
+        if Demo.isOn {
+            for share in shares { statuses[share.id] = share.mounted ? .on(Demo.version(share)) : .off }
+            return
+        }
+        // Reconnect when the network changes. The first update arrives at launch and mounts what was on.
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor in await self?.reconnect() }
+        }
+        monitor.start(queue: .main)
+    }
+
+    func status(_ share: Share) -> Status { statuses[share.id] ?? .off }
+    var allOn: Bool { !shares.isEmpty && shares.allSatisfy(\.mounted) }
+
+    // MARK: Mounting
+
+    func setMounted(_ on: Bool, _ share: Share) {
+        guard status(share) != .connecting else { return }
+        update(share.id) { $0.mounted = on }
+        Task { on ? await connect(share.id) : await disconnect(share.id) }
+    }
+
+    func setAll(_ on: Bool) { for share in shares where share.mounted != on { setMounted(on, share) } }
+
+    func retry(_ share: Share) { setMounted(true, share) }
+
+    private func connect(_ id: Share.ID) async {
+        guard let share = shares.first(where: { $0.id == id }), status(share) != .connecting else { return }
+        withAnimation(.smooth) { statuses[id] = .connecting }
+        if Demo.isOn {
+            try? await Task.sleep(for: .seconds(0.8))
+            withAnimation(.smooth) { statuses[id] = .on(Demo.version(share)) }
+            return
+        }
+        do {
+            let (found, version, path) = try await NFSPool.shared.run(share) { nfs in
+                (try? await nfs.capacity(), nfs.majorVersion, nfs.servedPath)
+            }
+            let protocolName = try await Mounter.mount(share, version: version, servedPath: path)
+            // Deleted or switched off while the server was answering.
+            guard shares.first(where: { $0.id == id })?.mounted == true else { return try await Mounter.unmount(share) }
+            withAnimation(.smooth) { statuses[id] = .on(protocolName) }
+            if let found, found.total > 0 { withAnimation(.liquid) { update(id) { $0.capacity = found } } }
+        } catch {
+            let hint = (error as? LocalizedError)?.recoverySuggestion
+            withAnimation(.smooth) { statuses[id] = .failed(error.localizedDescription, hint: hint) }
+        }
+    }
+
+    private func disconnect(_ id: Share.ID) async {
+        guard let share = shares.first(where: { $0.id == id }) else { return }
+        do {
+            if !Demo.isOn { try await Mounter.unmount(share) }
+            await NFSPool.shared.drop(id)
+            withAnimation(.smooth) { statuses[id] = .off }
+        } catch {
+            // Still mounted, usually because a file on it is open: say so and keep the switch honest.
+            update(id) { $0.mounted = true }
+            alert = error.localizedDescription
+        }
+    }
+
+    func reconnect() async {
+        guard !Demo.isOn else { return }
+        await NFSPool.shared.dropAll()
+        await withTaskGroup { group in
+            for share in shares where share.mounted { group.addTask { await self.connect(share.id) } }
+        }
+    }
+
+    // MARK: Editing
+
+    func save(_ edited: Share) async {
+        var edited = edited
+        let taken = Set(shares.filter { $0.id != edited.id }.map { $0.name.lowercased() })
+        let wanted = edited.name
+        var n = 2
+        while taken.contains(edited.name.lowercased()) { edited.name = "\(wanted) \(n)"; n += 1 }
+
+        guard let old = shares.first(where: { $0.id == edited.id }) else {
+            withAnimation(.bouncy) { shares.append(edited) }
+            persist()
+            return setMounted(true, edited)
+        }
+        if status(old).isOn {
+            // The mount is named after the share and bound to its server: take the old one down first.
+            do { try await Mounter.unmount(old) } catch { return alert = error.localizedDescription }
+            statuses[old.id] = .off
+        }
+        await NFSPool.shared.drop(old.id)
+        if !edited.connectsLike(old) { edited.capacity = nil }
+        edited.mounted = old.mounted
+        update(old.id) { $0 = edited }
+        if edited.mounted { await connect(edited.id) }
+    }
+
+    func delete(_ share: Share) async {
+        do { if !Demo.isOn { try await Mounter.unmount(share) } } catch { return alert = error.localizedDescription }
+        await NFSPool.shared.drop(share.id)
+        withAnimation(.smooth) { shares.removeAll { $0.id == share.id } }
+        statuses[share.id] = nil
+        persist()
+    }
+
+    private func update(_ id: Share.ID, _ change: (inout Share) -> Void) {
+        guard let index = shares.firstIndex(where: { $0.id == id }) else { return }
+        change(&shares[index])
+        persist()
+    }
+
+    private func persist() {
+        guard !Demo.isOn else { return }
+        do { try ShareStore.save(shares) } catch { alert = error.localizedDescription }
+        Mounter.sharesChanged()
+    }
+}
+
+extension Animation {
+    /// A heavy liquid settling into its new level.
+    static let liquid = Animation.spring(duration: 1.6, bounce: 0.35)
+}
