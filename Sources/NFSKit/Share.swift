@@ -29,6 +29,8 @@ public struct Share: Codable, Identifiable, Hashable, Sendable {
 
     public init() {}
 
+    /// Small servers answer MOUNT on their NFS port; standard ones, on 2049, keep it elsewhere and the portmapper (0) knows where.
+    public var mountPort: Int { port == 2049 ? 0 : port }
     public var address: String { "\(host):\(export)" }
     /// Same server settings: a live connection can be kept.
     public func connectsLike(_ other: Share) -> Bool {

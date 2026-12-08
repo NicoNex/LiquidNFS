@@ -106,11 +106,9 @@ final class AppModel {
             persist()
             return setMounted(true, edited)
         }
-        if status(old).isOn {
-            // The mount is named after the share and bound to its server: take the old one down first.
-            do { try await Mounter.unmount(old) } catch { return alert = error.localizedDescription }
-            statuses[old.id] = .off
-        }
+        // The mount is named after the share and bound to its server: take the old one down first, whatever its status says.
+        do { if !Demo.isOn { try await Mounter.unmount(old) } } catch { return alert = error.localizedDescription }
+        statuses[old.id] = .off
         await NFSPool.shared.drop(old.id)
         if !edited.connectsLike(old) { edited.capacity = nil }
         edited.mounted = old.mounted

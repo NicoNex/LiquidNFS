@@ -108,7 +108,13 @@ final class NodeStore: @unchecked Sendable {
         }
     }
 
-    func markGone(_ id: Int64) throws { try run("UPDATE node SET gone = ? WHERE id = ?", [Date().timeIntervalSince1970, id]) }
+    /// With everything inside it. The root never goes: without it nothing could be found again.
+    func markGone(_ id: Int64) throws {
+        try run("""
+            WITH RECURSIVE tree(id) AS (VALUES (?) UNION SELECT node.id FROM node JOIN tree ON node.parent = tree.id)
+            UPDATE node SET gone = ? WHERE id IN (SELECT id FROM tree) AND id <> 1 AND gone IS NULL
+            """, [id, Date().timeIntervalSince1970])
+    }
 
     func move(_ id: Int64, to parent: Int64, name: String) throws {
         try run("DELETE FROM node WHERE parent = ? AND name = ? AND id <> ?", [parent, name, id])

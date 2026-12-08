@@ -135,7 +135,8 @@ private struct TouchRoot: View {
     @Environment(AppModel.self) private var model
     @Binding var editing: Share?
     @Namespace private var zoom
-    @State private var path: [Share.ID] = Demo.screen == "detail" ? [Demo.shares[0].id] : []
+    /// Shares are pushed by id and folders by path, so it has to hold both.
+    @State private var path = Demo.screen == "detail" ? NavigationPath([Demo.shares[0].id]) : NavigationPath()
 
     var body: some View {
         NavigationStack(path: $path) {

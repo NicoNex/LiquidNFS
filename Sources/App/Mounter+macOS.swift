@@ -36,7 +36,7 @@ enum Mounter {
             var options = ["vers=\(attempt.vers)", "tcp", "intr", "deadtimeout=60", "retrycnt=0", "rwsize=131072", "readahead=64", "nosuid", "nodev"]
             if attempt.vers == "3" { options.append("locallocks") }
             if share.port > 0 { options.append("port=\(share.port)") }
-            if share.port > 0, attempt.vers == "3" { options.append("mountport=\(share.port)") }
+            if share.mountPort > 0, attempt.vers == "3" { options.append("mountport=\(share.mountPort)") }
             if share.readOnly { options.append("rdonly") }
             let result = try await run("/sbin/mount_nfs", ["-o", options.joined(separator: ","), "\(host):\(attempt.path)", point.path])
             if result.status == 0 { return "NFSv\(attempt.vers)" }

@@ -12,6 +12,9 @@ import Testing
     #expect(NFSError(code: 5, message: "RPC Packet not accepted by the server").kind == .denied)
     #expect(NFSError(code: 2, message: "NFS4ERR_NOENT").kind == .notFound)
     #expect(NFSError(code: 5, message: "Connection timed out").kind == .unreachable)
+    // Names of files must not be taken for errors.
+    #expect(NFSError(code: 2, message: "Lookup of /Closed deals/Permission denied timeout.pdf failed").kind == .notFound)
+    #expect(NFSError(code: 5, message: "Lookup of /Closed deals/Permission slip.pdf failed").kind == .other)
 }
 
 @Test func sharesKeepTheirConnectionOnlyWhenTheServerIsTheSame() {
@@ -39,6 +42,18 @@ func roundTripAgainstARealServer() async throws {
     try await nfs.upload(local, to: dir + "/a.bin")
     #expect(try await nfs.list(dir).map(\.name) == ["a.bin"])
     #expect(try await nfs.stat(dir + "/a.bin").size == Int64(bytes.count))
+
+    // Saving over a file keeps its permissions.
+    let root = ProcessInfo.processInfo.environment["NFS_TEST_ROOT"]!
+    let script = root + dir + "/a.bin"
+    try FileManager.default.setAttributes([.posixPermissions: 0o750], ofItemAtPath: script)
+    // And saving through a link changes what it points to.
+    try FileManager.default.createSymbolicLink(atPath: root + dir + "/link", withDestinationPath: "a.bin")
+    try await nfs.upload(local, to: dir + "/link")
+    #expect(try FileManager.default.attributesOfItem(atPath: script)[.posixPermissions] as? Int == 0o750)
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: root + dir + "/link") == "a.bin")
+    #expect(try await nfs.list(dir).first { $0.name == "link" }?.size == Int64(bytes.count))
+    try await nfs.delete(dir + "/link", isDirectory: false)
 
     let back = local.appendingPathExtension("back")
     try await nfs.download(dir + "/a.bin", to: back)

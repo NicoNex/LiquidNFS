@@ -20,7 +20,6 @@ struct ShareEditor: View {
         let paths = isNew && !ticked.isEmpty ? ticked.sorted() : [share.export.trimmingCharacters(in: .whitespaces)]
         return paths.filter { !$0.isEmpty }.map { path in
             var copy = share
-            if paths.count > 1 { copy.id = UUID() }
             copy.host = host
             copy.export = path.hasPrefix("/") ? path : "/" + path
             let name = share.name.trimmingCharacters(in: .whitespaces)
@@ -76,9 +75,10 @@ struct ShareEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", role: .confirm) {
-                        let results = results
+                        var results = results
+                        for i in results.indices.dropFirst() { results[i].id = UUID() }
                         dismiss()
-                        Task { for share in results { await model.save(share) } }
+                        Task { [results] in for share in results { await model.save(share) } }
                     }
                     .disabled(!canSave)
                 }
@@ -135,7 +135,7 @@ struct ShareEditor: View {
         try? await Task.sleep(for: .milliseconds(700)) // until typing pauses
         guard !Task.isCancelled else { return }
         searching = true
-        let paths = await NFSClient.exports(host: host, port: share.port)
+        let paths = await NFSClient.exports(host: host, port: share.mountPort)
         guard !Task.isCancelled else { return }
         (searching, found) = (false, paths)
     }
@@ -146,7 +146,6 @@ struct ShareEditor: View {
         Task {
             do {
                 let client = try await NFSClient.connect(to: target)
-                defer { client.close() }
                 _ = try await client.list("/")
                 test = .ok(String(localized: "Connected with NFSv\(client.majorVersion)"))
             } catch { test = .failed(error.localizedDescription, (error as? LocalizedError)?.recoverySuggestion) }

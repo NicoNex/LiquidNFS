@@ -75,9 +75,9 @@ test: setup ## Run the unit tests
 	@swift test $(TEST_FLAGS)
 
 test-nfs: setup ## Run the tests against a local NFS server (needs Go)
-	@mkdir -p build && cd Tests/server && go build -o ../../build/testserver .
-	@build/testserver 20491 & server=$$!; sleep 1; \
-		NFS_TEST_PORT=20491 swift test $(TEST_FLAGS); code=$$?; kill $$server; exit $$code
+	@mkdir -p build/export && cd Tests/server && go build -o ../../build/testserver .
+	@build/testserver 20491 $(CURDIR)/build/export & server=$$!; sleep 1; \
+		NFS_TEST_PORT=20491 NFS_TEST_ROOT=$(CURDIR)/build/export swift test $(TEST_FLAGS); code=$$?; kill $$server; exit $$code
 
 xcodeproj: setup ## Generate the Xcode project for iOS (needs XcodeGen)
 	@xcodegen generate --quiet
@@ -87,6 +87,9 @@ ipa: xcodeproj ## Build the unsigned iPhone and iPad app (needs Xcode)
 		-derivedDataPath build/ios MARKETING_VERSION=$(VERSION) CODE_SIGNING_ALLOWED=NO build
 	@rm -rf build/Payload $(IPA) && mkdir -p build/Payload dist
 	@cp -R build/ios/Build/Products/Release-iphoneos/LiquidNFS.app build/Payload/
+	@# An ad hoc signature carries the app group, or sideloading tools would leave it out and the Files extension with it.
+	@for name in Files Widgets; do codesign --force --sign - --entitlements build/iOS/$$name.entitlements build/Payload/LiquidNFS.app/PlugIns/$$name.appex || exit 1; done
+	@codesign --force --sign - --entitlements build/iOS/App.entitlements build/Payload/LiquidNFS.app
 	@cd build && zip -qry ../$(IPA) Payload
 	@echo "→ $(IPA)"
 

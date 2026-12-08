@@ -32,7 +32,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
     }
 
     func nfs<T: Sendable>(_ body: @Sendable (NFSClient) async throws -> T) async throws -> T {
-        try await NFSPool.shared.run(share(), body)
+        do { return try await NFSPool.shared.run(share(), body) } catch let error as NFSError where error.whileConnecting {
+            // Even "not found" here means the share, not a file: files must not be reported as deleted.
+            throw NSFileProviderError(error.kind == .denied ? .notAuthenticated : .serverUnreachable)
+        }
     }
 
     func node(_ identifier: NSFileProviderItemIdentifier) throws -> Node {
@@ -133,7 +136,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             let folder = try self.node(parent)
             let path = (try self.path(folder) as NSString).appendingPathComponent(name)
             if let found = try await self.existing(path) {
-                guard mayExist, found.isDirectory == isFolder else { throw NSFileProviderError(.filenameCollision) }
+                // Only take it for the same file if it could be; otherwise the system keeps both.
+                let size = try url?.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init)
+                guard mayExist, found.isDirectory == isFolder, isFolder || size == nil || size == found.size else { throw NSFileProviderError(.filenameCollision) }
             } else {
                 try await self.nfs { nfs in
                     if isFolder { try await nfs.makeDirectory(path) } else if let url { try await nfs.upload(url, to: path, progress: progress) } else {
@@ -339,6 +344,7 @@ final class Enumerator: NSObject, NSFileProviderEnumerator, @unchecked Sendable 
                 let since = Double(String(decoding: anchor.rawValue, as: UTF8.self)) ?? 0
                 let folder = identifier == .workingSet ? nil : try owner.node(identifier).id
                 for id in try folder.map({ [$0] }) ?? owner.nodes().listedFolders() {
+                    if folder == nil, try owner.nodes().path(id) == nil { continue } // its parent is gone
                     do { observer.value.didUpdate(try await list(id)) } catch let error as NFSError where error.kind == .notFound && folder == nil {
                         try owner.nodes().markGone(id)
                     }

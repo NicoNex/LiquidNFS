@@ -62,6 +62,7 @@ extension NFSClient {
         defer { try? local.close() }
         let fd = local.fileDescriptor
         let size = Int64(try local.seekToEnd())
+        let path = try await resolve(path)
         let folder = (path as NSString).deletingLastPathComponent
         let temporary = (folder as NSString).appendingPathComponent(".liquidnfs-\(UUID().uuidString)")
         do {
@@ -76,6 +77,7 @@ extension NFSClient {
                 }
                 try await sync(file)
             }
+            try await copyPermissions(from: path, to: temporary)
             try await rename(temporary, to: path)
         } catch {
             // A cancelled task still has to clean up, so this runs outside it.
@@ -165,16 +167,16 @@ public actor NFSPool {
 
     /// Runs `body`, reconnecting once if the connection turns out to be dead.
     public func run<T: Sendable>(_ share: Share, _ body: @Sendable (NFSClient) async throws -> T) async throws -> T {
-        do { return try await body(client(for: share)) } catch let error as NFSError where error.kind == .unreachable && open[share.id] != nil {
-            drop(share.id)
-            return try await body(client(for: share))
+        let client = try await client(for: share)
+        do { return try await body(client) } catch let error as NFSError where error.kind == .unreachable {
+            // Someone else may have replaced it meanwhile: leave theirs alone.
+            if let current = try? await open[share.id]?.task.value, current === client { drop(share.id) }
+            return try await body(self.client(for: share))
         }
     }
 
-    public func drop(_ id: UUID) {
-        guard let entry = open.removeValue(forKey: id) else { return }
-        Task { try? await entry.task.value.close() }
-    }
+    /// The next caller gets a new connection. Whoever is using this one, like a film that's playing, keeps it.
+    public func drop(_ id: UUID) { open[id] = nil }
 
-    public func dropAll() { open.keys.forEach(drop) }
+    public func dropAll() { open = [:] }
 }
