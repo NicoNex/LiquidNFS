@@ -82,7 +82,7 @@ final class NodeStore: @unchecked Sendable {
     func upsert(_ entry: NFSEntry, in parent: Int64) throws -> Node {
         let dir: Int64 = entry.isDirectory ? 1 : 0
         // A file that became a folder is something else entirely.
-        try run("DELETE FROM node WHERE parent = ? AND name = ? AND dir <> ?", [parent, entry.name, dir])
+        try forget("parent = ? AND name = ? AND dir <> ?", [parent, entry.name, dir])
         return node(try run("""
             INSERT INTO node (parent, name, dir, size, modified) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(parent, name) DO UPDATE SET size = excluded.size, modified = excluded.modified, gone = NULL RETURNING \(Self.columns)
@@ -116,8 +116,16 @@ final class NodeStore: @unchecked Sendable {
             """, [id, Date().timeIntervalSince1970])
     }
 
+    /// With everything inside, which nothing could find any more.
+    private func forget(_ condition: String, _ values: [Any]) throws {
+        try run("""
+            WITH RECURSIVE tree(id) AS (SELECT id FROM node WHERE \(condition) UNION SELECT node.id FROM node JOIN tree ON node.parent = tree.id)
+            DELETE FROM node WHERE id IN (SELECT id FROM tree)
+            """, values)
+    }
+
     func move(_ id: Int64, to parent: Int64, name: String) throws {
-        try run("DELETE FROM node WHERE parent = ? AND name = ? AND id <> ?", [parent, name, id])
+        try forget("parent = ? AND name = ? AND id <> ?", [parent, name, id])
         try run("UPDATE node SET parent = ?, name = ? WHERE id = ?", [parent, name, id])
     }
 

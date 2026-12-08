@@ -20,6 +20,10 @@ func (f folder) at(name string) string                     { return f.Join(f.Roo
 func (f folder) Chmod(name string, mode os.FileMode) error { return os.Chmod(f.at(name), mode) }
 func (f folder) Lchown(name string, uid, gid int) error    { return nil }
 func (f folder) Chown(name string, uid, gid int) error     { return nil }
+
+// NFS servers leave following links to the client.
+func (f folder) Stat(name string) (os.FileInfo, error) { return f.Lstat(name) }
+
 func (f folder) Chtimes(name string, a, m time.Time) error { return os.Chtimes(f.at(name), a, m) }
 
 func main() {

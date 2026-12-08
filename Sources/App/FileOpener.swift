@@ -19,7 +19,7 @@ final class FileOpener {
     func open(_ share: Share, _ path: String, _ entry: NFSEntry) {
         guard !Demo.isOn else { return }
         cancel()
-        let type = UTType(filenameExtension: (path as NSString).pathExtension)
+        let type = entry.type
         let progress = Progress(totalUnitCount: max(entry.size, 1))
         self.progress = progress
         task = Task {

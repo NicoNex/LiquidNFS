@@ -70,11 +70,9 @@ private struct FileRow: View {
     let entry: NFSEntry
     @ViewState private var thumbnail: CGImage?
 
-    private var isVideo: Bool { UTType(filenameExtension: (entry.name as NSString).pathExtension)?.conforms(to: .movie) == true }
-
     private var symbol: String {
         if entry.isDirectory { return "folder.fill" }
-        let type = UTType(filenameExtension: (entry.name as NSString).pathExtension) ?? .data
+        let type = entry.type ?? .data
         let known: [(UTType, String)] = [(.movie, "film"), (.audio, "waveform"), (.image, "photo"), (.pdf, "doc.richtext"), (.archive, "archivebox"), (.text, "doc.text")]
         return known.first { type.conforms(to: $0.0) }?.1 ?? "doc"
     }
@@ -91,7 +89,7 @@ private struct FileRow: View {
         }
         .padding(.vertical, 7).contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .task(id: entry) {
+        .task(id: share.showsThumbnails ? entry : nil) {
             guard share.showsThumbnails else { return thumbnail = nil }
             thumbnail = Thumbnails.shared.cached(share, path, entry)
             guard thumbnail == nil, let image = await Thumbnails.shared.load(share, path, entry) else { return }
@@ -106,7 +104,7 @@ private struct FileRow: View {
                 .clipShape(.rect(cornerRadius: 10, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.1)) }
                 .overlay {
-                    if isVideo { Image(systemName: "play.fill").font(.caption).foregroundStyle(.white).shadow(radius: 3) }
+                    if entry.type?.conforms(to: .movie) == true { Image(systemName: "play.fill").font(.caption).foregroundStyle(.white).shadow(radius: 3) }
                 }
                 .transition(.opacity)
         } else {

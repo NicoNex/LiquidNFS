@@ -81,7 +81,7 @@ extension NFSClient {
             try await rename(temporary, to: path)
         } catch {
             // A cancelled task still has to clean up, so this runs outside it.
-            await Task.detached { try? await self.delete(temporary, isDirectory: false) }.value
+            await Task.detached { try? await self.delete(temporary) }.value
             throw error
         }
     }

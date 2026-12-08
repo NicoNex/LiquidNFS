@@ -12,6 +12,8 @@ import Testing
     #expect(NFSError(code: 5, message: "RPC Packet not accepted by the server").kind == .denied)
     #expect(NFSError(code: 2, message: "NFS4ERR_NOENT").kind == .notFound)
     #expect(NFSError(code: 5, message: "Connection timed out").kind == .unreachable)
+    #expect(NFSError(code: 14, message: "RPC ERROR: Failed to reconnect async").kind == .unreachable)
+    #expect(NFSError(code: 5, message: "Remote side closed connection for socket fd 9").kind == .unreachable)
     // Names of files must not be taken for errors.
     #expect(NFSError(code: 2, message: "Lookup of /Closed deals/Permission denied timeout.pdf failed").kind == .notFound)
     #expect(NFSError(code: 5, message: "Lookup of /Closed deals/Permission slip.pdf failed").kind == .other)
@@ -26,7 +28,7 @@ import Testing
 }
 
 /// `make test-nfs` starts a server on this port and sets the variable.
-@Test(.enabled(if: ProcessInfo.processInfo.environment["NFS_TEST_PORT"] != nil))
+@Test(.enabled(if: ["NFS_TEST_PORT", "NFS_TEST_ROOT"].allSatisfy { ProcessInfo.processInfo.environment[$0] != nil }))
 func roundTripAgainstARealServer() async throws {
     var share = Share()
     share.host = "127.0.0.1"; share.export = "/"; share.version = .v3
@@ -53,7 +55,19 @@ func roundTripAgainstARealServer() async throws {
     #expect(try FileManager.default.attributesOfItem(atPath: script)[.posixPermissions] as? Int == 0o750)
     #expect(try FileManager.default.destinationOfSymbolicLink(atPath: root + dir + "/link") == "a.bin")
     #expect(try await nfs.list(dir).first { $0.name == "link" }?.size == Int64(bytes.count))
-    try await nfs.delete(dir + "/link", isDirectory: false)
+    try await nfs.delete(dir + "/link")
+
+    // Links that leave the share are refused rather than written somewhere else.
+    try FileManager.default.createSymbolicLink(atPath: root + dir + "/out", withDestinationPath: "../../../outside")
+    await #expect(throws: NFSError.self) { try await nfs.upload(local, to: dir + "/out") }
+    try await nfs.delete(dir + "/out")
+
+    // Deleting a folder deletes the links in it, not what they point to.
+    try await nfs.makeDirectory(dir + "/doomed")
+    try FileManager.default.createSymbolicLink(atPath: root + dir + "/doomed/up", withDestinationPath: "..")
+    #expect(try await nfs.list(dir + "/doomed").first?.isDirectory == true)
+    try await nfs.delete(dir + "/doomed", recursive: true)
+    #expect(try await nfs.list(dir).map(\.name) == ["a.bin"])
 
     let back = local.appendingPathExtension("back")
     try await nfs.download(dir + "/a.bin", to: back)
@@ -65,8 +79,8 @@ func roundTripAgainstARealServer() async throws {
     #expect(try await reader.read(at: Int64(bytes.count) - 10, count: 100) == bytes.suffix(10))
 
     try await nfs.rename(dir + "/a.bin", to: dir + "/b.bin")
-    try await nfs.delete(dir + "/b.bin", isDirectory: false)
-    try await nfs.delete(dir, isDirectory: true)
+    try await nfs.delete(dir + "/b.bin")
+    try await nfs.delete(dir)
     await #expect(throws: NFSError.self) { try await nfs.stat(dir) }
     #expect(try await nfs.capacity().total >= 0)
 }

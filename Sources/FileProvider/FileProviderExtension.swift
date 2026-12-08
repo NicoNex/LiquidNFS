@@ -208,7 +208,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             let path = try self.path(node)
             guard path != "/" else { throw CocoaError(.fileWriteNoPermission) }
             do {
-                try await self.nfs { try await Self.delete(path, isDirectory: node.entry.isDirectory, recursive: recursive, $0) }
+                try await self.nfs { try await $0.delete(path, recursive: recursive) }
             } catch let error as NFSError where error.kind == .notFound {}
             try self.nodes().markGone(node.id)
         }) { (result: Result<Void, Error>) in
@@ -216,24 +216,15 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
         }
     }
 
-    private static func delete(_ path: String, isDirectory: Bool, recursive: Bool, _ nfs: NFSClient) async throws {
-        if isDirectory, recursive {
-            for entry in try await nfs.list(path) {
-                try Task.checkCancellation()
-                try await delete((path as NSString).appendingPathComponent(entry.name), isDirectory: entry.isDirectory, recursive: true, nfs)
-            }
-        }
-        try await nfs.delete(path, isDirectory: isDirectory)
-    }
-
     // MARK: Thumbnails
 
     func fetchThumbnails(for identifiers: [NSFileProviderItemIdentifier], requestedSize size: CGSize, perThumbnailCompletionHandler: @escaping (NSFileProviderItemIdentifier, Data?, Error?) -> Void, completionHandler: @escaping (Error?) -> Void) -> Progress {
         let each = Box(value: perThumbnailCompletionHandler)
         return start({ _ in
+            let shown = try self.share().showsThumbnails
             for identifier in identifiers {
                 try Task.checkCancellation()
-                each.value(identifier, try? await self.thumbnail(identifier, max(size.width, size.height)), nil)
+                each.value(identifier, !shown ? nil : try? await self.thumbnail(identifier, max(size.width, size.height)), nil)
             }
         }) { (result: Result<Void, Error>) in
             if case .failure(let error) = result { completionHandler(error) } else { completionHandler(nil) }
@@ -242,7 +233,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
 
     private func thumbnail(_ identifier: NSFileProviderItemIdentifier, _ side: CGFloat) async throws -> Data? {
         let node = try node(identifier), path = try path(node)
-        guard UTType(filenameExtension: (path as NSString).pathExtension)?.conforms(to: .image) == true,
+        guard node.entry.type?.conforms(to: .image) == true,
               let image = try await nfs({ try await $0.imageThumbnail(path, size: node.entry.size, side: side) }) else { return nil }
         let out = NSMutableData()
         guard let target = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
@@ -266,7 +257,7 @@ final class Item: NSObject, NSFileProviderItem {
     var parentItemIdentifier: NSFileProviderItemIdentifier { node.id == Node.root ? .rootContainer : Self.identifier(node.parent) }
     var filename: String { node.id == Node.root ? "/" : node.entry.name }
     var contentType: UTType {
-        node.entry.isDirectory ? .folder : UTType(filenameExtension: (filename as NSString).pathExtension) ?? .data
+        node.entry.isDirectory ? .folder : node.entry.type ?? .data
     }
     var documentSize: NSNumber? { node.entry.isDirectory ? nil : NSNumber(value: node.entry.size) }
     var contentModificationDate: Date? { node.id == Node.root ? nil : node.entry.modified }

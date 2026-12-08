@@ -1,5 +1,6 @@
 import CNFS
 import Foundation
+import UniformTypeIdentifiers
 
 public struct NFSEntry: Hashable, Identifiable, Sendable {
     public let name: String
@@ -7,6 +8,7 @@ public struct NFSEntry: Hashable, Identifiable, Sendable {
     public let size: Int64
     public let modified: Date
     public var id: String { name }
+    public var type: UTType? { UTType(filenameExtension: (name as NSString).pathExtension) }
     public init(name: String, isDirectory: Bool, size: Int64, modified: Date) {
         (self.name, self.isDirectory, self.size, self.modified) = (name, isDirectory, size, modified)
     }
@@ -33,7 +35,8 @@ public struct NFSError: LocalizedError, Sendable {
         // Only now the text, and only whole phrases: it may quote the name of a file.
         let text = message.lowercased()
         func has(_ phrases: String...) -> Bool { phrases.contains(where: text.contains) }
-        if has("timed out", "host is unreachable", "network is unreachable", "connection refused", "failed to connect", "no route to host", "can not resolve", "can't resolve", "invalid address", "connection closed", "reconnect failed") { return .unreachable }
+        if has("timed out", "host is unreachable", "network is unreachable", "connection refused", "failed to connect", "no route to host", "can not resolve", "can't resolve", "invalid address", "connection closed", "reconnect failed",
+               "timeout reached", "socket closed", "socket error", "read from socket", "remote side closed connection", "failed to reconnect", "cannot resolve", "but not connected", "pollhup") { return .unreachable }
         if has("3err_acces", "4err_access", "err_perm", "err_wrongsec", "permission denied", "operation not permitted", "not accepted", "access denied") { return .denied }
         if has("err_noent", "no such file or directory") { return .notFound }
         return .other
@@ -77,8 +80,8 @@ public final class NFSClient: @unchecked Sendable {
 
     /// Disconnects when nobody uses it any more. Saying goodbye to the server blocks, so it's done elsewhere.
     deinit {
-        let address = UInt(bitPattern: nfs)
-        DispatchQueue.global(qos: .utility).async { OpaquePointer(bitPattern: address).map(Self.destroy) }
+        nonisolated(unsafe) let nfs = nfs
+        DispatchQueue.global(qos: .utility).async { Self.destroy(nfs) }
     }
 
     private static func destroy(_ nfs: OpaquePointer) {
@@ -235,7 +238,8 @@ public final class NFSClient: @unchecked Sendable {
 
     /// Follows links to the file that writing to `path` would change.
     func resolve(_ path: String) async throws -> String {
-        try await call { nfs in
+        try await call { [servedPath] nfs in
+            let outside = NFSError(code: EXDEV, message: String(localized: "This link points outside the share."))
             var path = path
             for _ in 0..<16 {
                 var st = nfs_stat_64()
@@ -246,9 +250,17 @@ public final class NFSClient: @unchecked Sendable {
                 var buffer = [CChar](repeating: 0, count: 4097)
                 try Self.check(nfs, nfs_readlink(nfs, path, &buffer, 4096))
                 let target = buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
-                let joined = target.hasPrefix("/") ? target : ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(target)
-                var parts: [Substring] = []
-                for part in joined.split(separator: "/") where part != "." { if part == ".." { _ = parts.popLast() } else { parts.append(part) } }
+                var parts = path.split(separator: "/").dropLast()
+                if target.hasPrefix("/") {
+                    // Absolute means on the server's own disk, where the share is only a part.
+                    let base = servedPath.hasSuffix("/") ? servedPath : servedPath + "/"
+                    guard target.hasPrefix(base) else { throw outside }
+                    parts = []
+                    path = String(target.dropFirst(base.count))
+                } else { path = target }
+                for part in path.split(separator: "/") where part != "." {
+                    if part != ".." { parts.append(part) } else if parts.popLast() == nil { throw outside }
+                }
                 path = "/" + parts.joined(separator: "/")
             }
             throw NFSError(code: ELOOP, message: "Too many links")
@@ -262,8 +274,16 @@ public final class NFSClient: @unchecked Sendable {
             let rc = nfs_stat64(nfs, source, &st)
             if rc == -ENOENT { return }
             try Self.check(nfs, rc)
+            // Before the owner: whoever gives a file away can't change it any more.
+            let changed = nfs_chmod(nfs, target, Int32(st.nfs_mode & 0o7777))
+            if changed < 0 {
+                // Some disks have no permissions to set. That's fine, unless it would let more people in than before.
+                let failure = Self.error(nfs, changed)
+                var new = nfs_stat_64()
+                try Self.check(nfs, nfs_stat64(nfs, target, &new))
+                if new.nfs_mode & 0o777 & ~st.nfs_mode != 0 { throw failure }
+            }
             _ = nfs_chown(nfs, target, Int32(truncatingIfNeeded: st.nfs_uid), Int32(truncatingIfNeeded: st.nfs_gid))
-            try Self.check(nfs, nfs_chmod(nfs, target, Int32(st.nfs_mode & 0o7777)))
         }
     }
 
@@ -281,7 +301,20 @@ public final class NFSClient: @unchecked Sendable {
 
     public func makeDirectory(_ path: String) async throws { try await call { try Self.check($0, nfs_mkdir($0, path)) } }
     public func rename(_ from: String, to: String) async throws { try await call { try Self.check($0, nfs_rename($0, from, to)) } }
-    public func delete(_ path: String, isDirectory: Bool) async throws {
+
+    /// A link is deleted itself, never what it points to: listings show links as their targets, so this asks the server.
+    public func delete(_ path: String, recursive: Bool = false) async throws {
+        let isDirectory = try await call { nfs in
+            var st = nfs_stat_64()
+            try Self.check(nfs, nfs_lstat64(nfs, path, &st))
+            return mode_t(truncatingIfNeeded: st.nfs_mode) & S_IFMT == S_IFDIR
+        }
+        if isDirectory, recursive {
+            for entry in try await list(path) {
+                try Task.checkCancellation()
+                try await delete((path as NSString).appendingPathComponent(entry.name), recursive: true)
+            }
+        }
         try await call { try Self.check($0, isDirectory ? nfs_rmdir($0, path) : nfs_unlink($0, path)) }
     }
 

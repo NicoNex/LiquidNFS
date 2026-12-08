@@ -106,8 +106,20 @@ final class AppModel {
             persist()
             return setMounted(true, edited)
         }
+        // Nothing about the connection changed, so what's open on it can stay open.
+        if edited.name == old.name, edited.connectsLike(old) {
+            update(old.id) { $0.showsThumbnails = edited.showsThumbnails }
+            if old.mounted, !status(old).isOn { await connect(old.id) }
+            return
+        }
         // The mount is named after the share and bound to its server: take the old one down first, whatever its status says.
-        do { if !Demo.isOn { try await Mounter.unmount(old) } } catch { return alert = error.localizedDescription }
+        #if os(iOS)
+        // But a location in Files finds its server by itself, and changes waiting to upload may need the new address.
+        let stays = edited.name == old.name && edited.export == old.export
+        #else
+        let stays = false
+        #endif
+        do { if !stays, !Demo.isOn { try await Mounter.unmount(old) } } catch { return alert = error.localizedDescription }
         statuses[old.id] = .off
         await NFSPool.shared.drop(old.id)
         if !edited.connectsLike(old) { edited.capacity = nil }
