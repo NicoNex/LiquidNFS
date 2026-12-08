@@ -40,7 +40,7 @@ enum Mounter {
             if share.readOnly { options.append("rdonly") }
             let result = try await run("/sbin/mount_nfs", ["-o", options.joined(separator: ","), "\(host):\(attempt.path)", point.path])
             if result.status == 0 { return "NFSv\(attempt.vers)" }
-            message = result.output
+            if message.isEmpty { message = result.output } // the preferred version's, the rest are long shots
         }
         rmdir(point.path)
         throw NFSError(code: EIO, message: message.isEmpty ? String(localized: "macOS couldn't mount the share.") : message)

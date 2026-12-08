@@ -145,6 +145,10 @@ public final class NFSClient: @unchecked Sendable {
 
     private static func open(_ share: Share, _ dialect: Int32, _ path: String, traverse: Bool, _ timeout: Int32) throws -> NFSClient {
         guard let nfs = nfs_init_context() else { throw NFSError(code: ENOMEM, message: "Out of memory") }
+        // NFSv4 tells clients apart by name. libnfs makes one from a clock that on Apple systems only counts seconds, so
+        // attempts in quick succession look like one client starting over, and the server refuses the later ones.
+        nfs4_set_client_name(nfs, "LiquidNFS \(UUID().uuidString)")
+        withUnsafeBytes(of: UInt64.random(in: .min ... .max)) { nfs4_set_verifier(nfs, $0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
         nfs_set_timeout(nfs, timeout)
         nfs_set_autoreconnect(nfs, 3) // bounded: a vanished server must fail calls, not hang them
         if share.port > 0 {

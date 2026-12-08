@@ -125,7 +125,7 @@ Not yet. LiquidNFS uses `AUTH_SYS`, which is what nearly every home NAS uses. It
 It needs macOS 26, iOS 26 or iPadOS 26, the first with Liquid Glass. The Mac app runs on Apple silicon and Intel.
 
 ### What has been tested?
-The Mac app and the NFS engine, with NFSv3 against a real server. The iPhone and iPad app builds on every commit but hasn't been tried on a device yet, and neither have NFSv4 mounts or commercial NAS boxes. If you try one, [tell us how it went](https://github.com/NicoNex/LiquidNFS/issues).
+The Mac app and the NFS engine, with NFSv3 and NFSv4.1 against real servers. The iPhone and iPad app builds on every commit but hasn't been tried on a device yet, and neither have commercial NAS boxes. If you try one, [tell us how it went](https://github.com/NicoNex/LiquidNFS/issues).
 
 ## Build from source
 
