@@ -28,12 +28,13 @@ struct ShareDetail: View {
                     Text(hint).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420).padding(32)
                 } else if status == .off {
                     ContentUnavailableView("Folder is off", systemImage: "moon.zzz", description: Text("Turn it on to see its files.")).padding(.vertical, 30)
-                } }
+                } else { ProgressView().padding(40) } }
                 .frame(maxWidth: .infinity, minHeight: 120, alignment: .top)
                 .background(.background, in: .rect(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
                 .padding(.top, -28)
             }
         }
+        .background(.background)
         .ignoresSafeArea(edges: .top)
         .scrollEdgeEffectStyle(.soft, for: .top)
         .navigationTitle(share.name)

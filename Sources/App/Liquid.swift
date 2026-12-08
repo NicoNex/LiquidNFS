@@ -14,13 +14,16 @@ struct LiquidTank: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.appearsActive) private var appearsActive
     @Environment(Tilt.self) private var tilt: Tilt?
     @State private var pointer: CGPoint?
 
     var body: some View {
         MetalLiquid(
             level: Float(max(0.08, share.capacity?.fraction ?? 0.3)), on: on, hue: share.hue, headroom: Float(headroom),
-            lean: Float(tilt?.lean ?? 0), pointer: pointer, still: reduceMotion || scenePhase == .background)
+            lean: Float(tilt?.lean ?? 0), pointer: pointer, still: reduceMotion || scenePhase == .background,
+            // Nobody is looking closely at a window behind others: save the battery.
+            framesPerSecond: appearsActive ? 60 : 15)
             .onContinuousHover { phase in
                 if case .active(let point) = phase { pointer = point } else { pointer = nil }
             }
@@ -65,6 +68,7 @@ private struct MetalLiquid: ViewRepresentable {
     let level: Float, on: Bool, hue: Hue, headroom: Float, lean: Float
     let pointer: CGPoint?
     let still: Bool
+    let framesPerSecond: Int
 
     func makeCoordinator() -> LiquidRenderer { LiquidRenderer() }
 
@@ -72,7 +76,6 @@ private struct MetalLiquid: ViewRepresentable {
         let view = MTKView(frame: .zero, device: LiquidRenderer.gpu?.device)
         view.colorPixelFormat = .bgra8Unorm
         view.delegate = context.coordinator
-        view.preferredFramesPerSecond = 60
         return view
     }
 
@@ -84,6 +87,7 @@ private struct MetalLiquid: ViewRepresentable {
         liquid.pull.target = pointer == nil ? 0 : 26
         if liquid.isOn != on { liquid.isOn = on; liquid.slosh.velocity += on ? 0.9 : -0.5 }
         if still { liquid.settle() }
+        view.preferredFramesPerSecond = framesPerSecond
         view.isPaused = still
         view.enableSetNeedsDisplay = still
         #if os(macOS)
@@ -161,6 +165,9 @@ private final class LiquidRenderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
+        #if os(macOS)
+        guard view.window?.occlusionState.contains(.visible) == true else { return }
+        #endif
         guard let gpu = Self.gpu, view.bounds.width > 0, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let buffer = gpu.queue.makeCommandBuffer(), let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         let now = CACurrentMediaTime()
