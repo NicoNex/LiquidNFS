@@ -102,7 +102,6 @@ private struct ShareHero: View {
             }
         }
         .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
     }
 
     @ViewBuilder private var space: some View {

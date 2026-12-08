@@ -21,6 +21,7 @@ jobs:
   build:
     runs-on: macos-26
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { name: mac, tools: '', make: test-nfs dmg, file: LiquidNFS.dmg }
@@ -33,6 +34,11 @@ jobs:
           persist-credentials: false
       - if: matrix.tools
         run: brew install ${{ matrix.tools }}
+      - if: matrix.name == 'mac' # for the test server
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: Tests/server/go.mod
+          cache-dependency-path: Tests/server/go.sum
       - run: make ${{ matrix.make }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

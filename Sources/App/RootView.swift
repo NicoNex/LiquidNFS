@@ -263,7 +263,7 @@ struct StatusPill: View {
             case .connecting: ProgressView().controlSize(.small).tint(.white)
             case .failed: Image(systemName: "exclamationmark.triangle.fill").symbolEffect(.bounce, value: status)
             case .off: Image(systemName: "moon.zzz.fill")
-            case .on: Image(systemName: "drop.fill").symbolEffect(.breathe)
+            case .on: Image(systemName: "drop.fill").symbolEffect(.bounce, value: status)
             }
             Text(summary(share, status)).fontWeight(.semibold).contentTransition(.numericText())
         }

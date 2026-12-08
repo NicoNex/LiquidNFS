@@ -23,7 +23,7 @@ struct LiquidTank: View {
             level: Float(max(0.08, share.capacity?.fraction ?? 0.3)), on: on, hue: share.hue, headroom: Float(headroom),
             lean: Float(tilt?.lean ?? 0), pointer: pointer, still: reduceMotion || scenePhase == .background,
             // Nobody is looking closely at a window behind others: save the battery.
-            framesPerSecond: appearsActive ? 60 : 15)
+            framesPerSecond: appearsActive ? 60 : 30)
             .onContinuousHover { phase in
                 if case .active(let point) = phase { pointer = point } else { pointer = nil }
             }
@@ -119,7 +119,7 @@ private struct Spring {
 
 @MainActor
 private final class LiquidRenderer: NSObject, MTKViewDelegate {
-    struct GPU { let device: MTLDevice, queue: MTLCommandQueue, pipeline: MTLRenderPipelineState }
+    struct GPU { let device: MTLDevice, queue: MTLCommandQueue, room: MTLRenderPipelineState, liquid: MTLRenderPipelineState }
 
     /// One pipeline for every vessel on screen.
     static let gpu: GPU? = {
@@ -128,9 +128,12 @@ private final class LiquidRenderer: NSObject, MTKViewDelegate {
             let library = try device.makeLibrary(source: liquidShader, options: nil)
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = library.makeFunction(name: "liquidVertex")
-            descriptor.fragmentFunction = library.makeFunction(name: "liquidFragment")
-            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-            return GPU(device: device, queue: queue, pipeline: try device.makeRenderPipelineState(descriptor: descriptor))
+            func pipeline(_ fragment: String, _ format: MTLPixelFormat) throws -> MTLRenderPipelineState {
+                descriptor.fragmentFunction = library.makeFunction(name: fragment)
+                descriptor.colorAttachments[0].pixelFormat = format
+                return try device.makeRenderPipelineState(descriptor: descriptor)
+            }
+            return try GPU(device: device, queue: queue, room: pipeline("roomFragment", .rgba16Float), liquid: pipeline("liquidFragment", .bgra8Unorm))
         } catch {
             assertionFailure("\(error)")
             return nil // the vessel's flat colour stays
@@ -162,6 +165,33 @@ private final class LiquidRenderer: NSObject, MTKViewDelegate {
         (level.velocity, energy.velocity, pull.velocity, slosh.velocity) = (0, 0, 0, 0)
     }
 
+    /// Where the drops (4) and bubbles (12) are: x, y, radius.
+    private func beads(_ u: Uniforms) -> [SIMD4<Float>] {
+        let top = u.size.y - u.level * (u.size.y - u.headroom)
+        func fraction(_ v: Float) -> Float { v - v.rounded(.down) }
+        return (0..<4).map { i in
+            let k = Float(i), phase = u.time * (0.20 + 0.035 * k) + k * 1.9
+            let jump = max(0, sin(phase)) * (118 + 22 * sin(k * 5))
+            return [u.size.x * (0.30 + 0.175 * k) + sin(phase * 0.7) * 24, top + 34 - jump * u.energy, (15 + 7 * sin(k * 2.3 + 1)) * u.energy, 0]
+        } + (1...12).map { i in
+            let k = Float(i), life = fraction(u.time * (0.03 + 0.05 * fraction(k * 0.371)) + fraction(k * 0.618))
+            return [fraction(k * 0.754) * u.size.x + sin(u.time + k) * 7, u.size.y + 12 - life * u.size.y * u.level, 2 + 5 * fraction(k * 0.237), 0]
+        }
+    }
+
+    private var room: MTLTexture?
+
+    /// Half a pixel per point: everything in it is soft.
+    private func roomTexture(_ gpu: GPU, _ size: CGSize) -> MTLTexture? {
+        let (width, height) = (max(1, Int(size.width / 2)), max(1, Int(size.height / 2)))
+        if let room, room.width == width, room.height == height { return room }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
+        descriptor.usage = [.renderTarget, .shaderRead]
+        descriptor.storageMode = .private
+        room = gpu.device.makeTexture(descriptor: descriptor)
+        return room
+    }
+
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
@@ -169,9 +199,10 @@ private final class LiquidRenderer: NSObject, MTKViewDelegate {
         guard view.window?.occlusionState.contains(.visible) == true else { return }
         #endif
         guard let gpu = Self.gpu, view.bounds.width > 0, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let buffer = gpu.queue.makeCommandBuffer(), let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+              let buffer = gpu.queue.makeCommandBuffer(), let room = roomTexture(gpu, view.bounds.size) else { return }
         let now = CACurrentMediaTime()
-        let dt = Float(min(now - last, 1 / 30))
+        let gap = now - last
+        let dt = Float(min(gap, 1 / 30))
         last = now
         level.step(dt); energy.step(dt); pull.step(dt); slosh.step(dt)
 
@@ -180,11 +211,48 @@ private final class LiquidRenderer: NSObject, MTKViewDelegate {
             time: Float(now - Self.start) + 20, level: level.value, energy: max(0, energy.value), lean: lean,
             headroom: headroom, pull: pull.value, slosh: slosh.value, saturation: 0.35 + 0.65 * min(1, max(0, energy.value)),
             deep: SIMD4(hue.deep, 1), body: SIMD4(hue.body, 1), bright: SIMD4(hue.bright, 1))
-        encoder.setRenderPipelineState(gpu.pipeline)
-        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        encoder.endEncoding()
+        let beads = beads(uniforms)
+        func paint(_ pipeline: MTLRenderPipelineState, _ pass: MTLRenderPassDescriptor, _ texture: MTLTexture?) {
+            guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+            encoder.setFragmentBytes(beads, length: MemoryLayout<SIMD4<Float>>.stride * beads.count, index: 1)
+            encoder.setFragmentTexture(texture, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+        }
+        let roomPass = MTLRenderPassDescriptor()
+        roomPass.colorAttachments[0].texture = room
+        roomPass.colorAttachments[0].loadAction = .dontCare
+        roomPass.colorAttachments[0].storeAction = .store
+        paint(gpu.room, roomPass, nil)
+        paint(gpu.liquid, pass, room)
         buffer.present(drawable)
+        #if SCREENSHOTS
+        buffer.addCompletedHandler { Timing.add(gpu: ($0.gpuEndTime - $0.gpuStartTime) * 1000) }
+        Timing.add(main: (CACurrentMediaTime() - now) * 1000, interval: gap * 1000)
+        #endif
         buffer.commit()
     }
 }
+
+#if SCREENSHOTS
+/// Set LIQUIDNFS_TIMING to print what a frame costs, in milliseconds.
+private enum Timing {
+    private static let on = ProcessInfo.processInfo.environment["LIQUIDNFS_TIMING"] != nil
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var gpu: [Double] = [], interval: [Double] = [], main: [Double] = []
+
+    static func add(gpu value: Double) { lock.withLock { gpu.append(value) } }
+    static func add(main value: Double, interval gap: Double) {
+        guard on else { return }
+        lock.withLock {
+            main.append(value); interval.append(gap)
+            guard interval.count == 180 else { return }
+            func text(_ v: [Double]) -> String { let s = v.sorted(); return s.isEmpty ? "-" : String(format: "median %.2f p95 %.2f", s[s.count / 2], s[s.count * 95 / 100]) }
+            print("gpu \(text(gpu)) | main \(text(main)) | frame \(text(interval))"); fflush(stdout)
+            gpu = []; interval = []; main = []
+        }
+    }
+}
+#endif

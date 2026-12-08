@@ -2,6 +2,9 @@
 ///
 /// The liquid is drawn as Liquid Glass: a signed distance field gives the thickness of the body, its rounded
 /// rim bends whatever is behind it, each colour by a slightly different amount, and light catches the edge.
+///
+/// Two passes: what is behind the liquid is soft, so it's painted once into a small texture, and bending it is then
+/// only a matter of reading that texture in the wrong place.
 let liquidShader = """
 #include <metal_stdlib>
 using namespace metal;
@@ -61,6 +64,12 @@ static float caustics(float2 p, float t) {
     return pow(abs(c), 8.0);
 }
 
+// Alpha carries the caustics: just as soft, and the dearest thing here to compute.
+fragment float4 roomFragment(Point in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+    float2 p = in.uv * u.size;
+    return float4(room(p, u), caustics(p, u.time * 0.45));
+}
+
 static float smoothMin(float a, float b, float k) {
     float h = saturate(0.5 + 0.5 * (b - a) / k);
     return mix(b, a, h) - k * h * (1 - h);
@@ -75,51 +84,49 @@ static float surface(float x, constant Uniforms &u) {
 }
 
 // Negative inside the liquid. Drops leave the surface, hang, and melt back into it.
-static float liquid(float2 p, constant Uniforms &u) {
+static float liquid(float2 p, constant Uniforms &u, constant float4 *beads) {
     float d = surface(p.x, u) - p.y;
     float top = u.size.y - u.level * (u.size.y - u.headroom);
+    if (p.y > top + 150) return d; // no drop reaches this deep
     for (int i = 0; i < 4; i++) {
-        float k = float(i), phase = u.time * (0.20 + 0.035 * k) + k * 1.9;
-        float jump = max(0.0, sin(phase));
-        float2 at = float2(u.size.x * (0.30 + 0.175 * k) + sin(phase * 0.7) * 24, top + 34 - jump * (118 + 22 * sin(k * 5.0)) * u.energy);
-        float r = (15 + 7 * sin(k * 2.3 + 1)) * u.energy;
-        d = smoothMin(d, length(p - at) - r, 26);
+        d = smoothMin(d, length(p - beads[i].xy) - beads[i].z, 26);
     }
     return d;
 }
 
-fragment float4 liquidFragment(Point in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+fragment float4 liquidFragment(Point in [[stage_in]], constant Uniforms &u [[buffer(0)]], constant float4 *beads [[buffer(1)]], texture2d<float> behind [[texture(0)]]) {
+    constexpr sampler smooth(filter::linear, address::clamp_to_edge);
     float2 p = in.uv * u.size;
-    float d = liquid(p, u);
-    float3 outside = room(p, u);
+    float d = liquid(p, u, beads);
+    float3 outside = behind.sample(smooth, in.uv).rgb;
     outside *= 1 - 0.35 * exp(-max(d, 0.0) / 16);               // the liquid's shadow
     outside += u.bright.rgb * 0.08 * exp(-max(d, 0.0) / 34);   // and the light it throws back
 
     float3 color = outside;
     if (d < 1) {
         float2 e = float2(4, 0);
-        float2 n = float2(liquid(p + e.xy, u) - liquid(p - e.xy, u), liquid(p + e.yx, u) - liquid(p - e.yx, u));
+        const float bezel = 74;
+        float2 n = 0;
+        // Away from the rim nothing bends, and that is most of the liquid.
+        if (d > -bezel) n = float2(liquid(p + e.xy, u, beads) - liquid(p - e.xy, u, beads), liquid(p + e.yx, u, beads) - liquid(p - e.yx, u, beads));
         n /= max(length(n), 2 * e.x); // shrinks to nothing at the heart of a drop, where no edge is nearer than another
 
         // Thickest just inside the rim: flat glass in the middle, a strong lens at the edge.
-        const float bezel = 74;
         float inward = saturate(-d / bezel);
         float bend = pow(1 - inward, 2.4);
         float2 wobble = float2(sin(p.y / 38 + u.time * 1.1), cos(p.x / 46 - u.time * 0.9)) * 5 * u.energy;
         float2 offset = -n * bend * 165 + wobble;
-        float3 seen = float3(room(p + offset * 0.80, u).r, room(p + offset, u).g, room(p + offset * 1.22, u).b);
+        float3 seen = float3(behind.sample(smooth, (p + offset * 0.80) / u.size).r, behind.sample(smooth, (p + offset) / u.size).g, behind.sample(smooth, (p + offset * 1.22) / u.size).b);
 
         float depth = saturate((p.y - surface(p.x, u)) / max(u.size.y * 0.75, 1.0));
         float3 water = mix(mix(u.bright.rgb, u.body.rgb, 0.40), u.body.rgb * 0.8 + u.deep.rgb * 0.2, smoothstep(0.0, 0.85, depth));
         float3 inside = mix(seen * (0.75 + u.bright.rgb * 0.5), water, 0.30 + 0.34 * depth);
-        inside += u.bright.rgb * caustics(p + offset * 0.5, u.time * 0.45) * 0.32 * (1 - depth) * u.energy;
+        if (depth < 0.95) inside += u.bright.rgb * behind.sample(smooth, (p + offset * 0.5) / u.size).a * 0.32 * (1 - depth) * u.energy;
 
         // Bubbles: tiny lenses.
-        for (int i = 0; i < 12; i++) {
-            float k = float(i) + 1;
-            float life = fract(u.time * (0.03 + 0.05 * fract(k * 0.371)) + fract(k * 0.618));
-            float r = 2 + 5 * fract(k * 0.237);
-            float2 at = float2(fract(k * 0.754) * u.size.x + sin(u.time + k) * 7, u.size.y + 12 - life * (u.size.y * u.level));
+        for (int i = 4; i < 16; i++) {
+            float2 at = beads[i].xy;
+            float r = beads[i].z;
             float2 v = p - at;
             float b = length(v) / r;
             if (b < 1.2 && u.energy > 0.2) {
