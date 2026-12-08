@@ -3,7 +3,7 @@ import Testing
 @testable import NFSKit
 
 @Test func v4PathsDropLeadingFolders() {
-    #expect(NFSClient.v4Candidates("/srv/nfs4/HDD") == ["/srv/nfs4/HDD", "/nfs4/HDD", "/HDD"])
+    #expect(NFSClient.v4Candidates("/srv/nfs4/media") == ["/srv/nfs4/media", "/nfs4/media", "/media"])
     #expect(NFSClient.v4Candidates("/") == ["/"])
 }
 
@@ -86,7 +86,7 @@ func roundTripAgainstARealServer() async throws {
 }
 
 @Test func sharesSavedByTheFirstVersionStillLoad() throws {
-    let saved = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"HDD","host":"nas","export":"/a","version":"v3","port":0,"readOnly":false,"mounted":true}]"#
+    let saved = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"media","host":"nas","export":"/a","version":"v3","port":0,"readOnly":false,"mounted":true}]"#
     let share = try JSONDecoder().decode([Share].self, from: Data(saved.utf8))[0]
     #expect(share.showsThumbnails)
 }
