@@ -21,6 +21,7 @@ let package = Package(
                 .headerSearchPath("."),
                 .headerSearchPath("libnfs/include"),
                 .headerSearchPath("libnfs/include/nfsc"),
+                .disableWarning("shorten-64-to-32"), // libnfs narrows short lengths and microseconds, harmlessly
             ] + libnfsFolders.map { .headerSearchPath("libnfs/\($0)") }
         ),
         .target(name: "NFSKit", dependencies: ["CNFS"]),

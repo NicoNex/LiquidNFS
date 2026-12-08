@@ -2,10 +2,10 @@ import SwiftUI
 
 @main
 struct LiquidNFSApp: App {
-    @State private var model = AppModel.shared
-    @State private var tilt = Tilt()
+    @ViewState private var model = AppModel.shared
+    @ViewState private var tilt = Tilt()
     @Environment(\.scenePhase) private var phase
-    @State private var slept = false
+    @ViewState private var slept = false
 
     var body: some Scene {
         #if os(macOS)

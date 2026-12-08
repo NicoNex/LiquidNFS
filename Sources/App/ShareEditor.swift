@@ -5,11 +5,11 @@ struct ShareEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
-    @State var share: Share
-    @State private var found: [String] = []
-    @State private var searching = false
-    @State private var ticked: Set<String> = []
-    @State private var test: Test?
+    @ViewState var share: Share
+    @ViewState private var found: [String] = []
+    @ViewState private var searching = false
+    @ViewState private var ticked: Set<String> = []
+    @ViewState private var test: Test?
 
     private enum Test: Equatable { case running, ok(String), failed(String, String?) }
 
@@ -49,7 +49,14 @@ struct ShareEditor: View {
                     }
                     if ticked.count < 2 { TextField("Name", text: $share.name, prompt: Text("Optional")) }
                 }
-                Section { testRow }
+                #if os(macOS)
+                if test != nil { Section { testResult } }
+                #else
+                Section {
+                    Button("Test Connection", systemImage: "bolt.horizontal", action: runTest).disabled(!canSave || test == .running)
+                    testResult
+                }
+                #endif
                 Section("Advanced") {
                     Toggle("Read only", isOn: $share.readOnly)
                     Picker("Protocol", selection: $share.version) {
@@ -67,22 +74,32 @@ struct ShareEditor: View {
             .formStyle(.grouped)
             .animation(.smooth, value: found)
             .animation(.smooth, value: test)
-            .navigationTitle(isNew ? "Add Network Folder" : "Edit Network Folder")
-            #if os(iOS)
+            #if os(macOS)
+            // A Mac sheet's own toolbar draws flat buttons: these bars float on glass over the form instead.
+            .scrollContentBackground(.hidden)
+            .safeAreaBar(edge: .top) {
+                Text(title).font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 6)
+            }
+            .safeAreaBar(edge: .bottom) {
+                GlassEffectContainer(spacing: 6) {
+                    HStack(spacing: 12) {
+                        Button("Test Connection", systemImage: "bolt.horizontal.fill", action: runTest).buttonStyle(.glass).disabled(!canSave || test == .running)
+                        Spacer()
+                        Button("Cancel", role: .cancel) { dismiss() }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
+                        Button("Save", action: save).buttonStyle(.glassProminent).keyboardShortcut(.defaultAction).disabled(!canSave)
+                    }
+                }
+                .controlSize(.extraLarge).buttonBorderShape(.capsule).padding(20)
+            }
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
+            #else
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", role: .confirm) {
-                        var results = results
-                        for i in results.indices.dropFirst() { results[i].id = UUID() }
-                        dismiss()
-                        Task { [results] in for share in results { await model.save(share) } }
-                    }
-                    .disabled(!canSave)
-                }
+                ToolbarItem(placement: .confirmationAction) { Button("Save", role: .confirm, action: save).disabled(!canSave) }
             }
+            #endif
         }
         .task(id: "\(host):\(share.port)") { await search() }
         .onChange(of: results) { test = nil }
@@ -107,8 +124,7 @@ struct ShareEditor: View {
         }
     }
 
-    @ViewBuilder private var testRow: some View {
-        Button("Test Connection", systemImage: "bolt.horizontal") { runTest() }.disabled(!canSave || test == .running)
+    @ViewBuilder private var testResult: some View {
         switch test {
         case .running: HStack { ProgressView().controlSize(.small); Text("Connecting…") }
         case .ok(let text): Label(text, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
@@ -138,6 +154,15 @@ struct ShareEditor: View {
         let paths = await NFSClient.exports(host: host, port: share.mountPort)
         guard !Task.isCancelled else { return }
         (searching, found) = (false, paths)
+    }
+
+    private var title: LocalizedStringKey { isNew ? "Add Network Folder" : "Edit Network Folder" }
+
+    private func save() {
+        var results = results
+        for i in results.indices.dropFirst() { results[i].id = UUID() }
+        dismiss()
+        Task { [results] in for share in results { await model.save(share) } }
     }
 
     private func runTest() {

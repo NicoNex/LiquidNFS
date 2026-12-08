@@ -6,8 +6,8 @@ struct ShareDetail: View {
     @Environment(\.dismiss) private var dismiss
     let share: Share
     @Binding var editing: Share?
-    @State private var confirmingDelete = false
-    @State private var folders: [String] = []
+    @ViewState private var confirmingDelete = false
+    @ViewState private var folders: [String] = []
 
     var body: some View {
         #if os(macOS)

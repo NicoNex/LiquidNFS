@@ -3,7 +3,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
-    @State private var editing: Share?
+    @ViewState private var editing: Share?
 
     var body: some View {
         @Bindable var model = model
@@ -27,7 +27,7 @@ struct RootView: View {
 
 struct EmptyShares: View {
     let add: () -> Void
-    @State private var sample = Share()
+    @ViewState private var sample = Share()
 
     var body: some View {
         ZStack {
@@ -49,7 +49,7 @@ struct EmptyShares: View {
 private struct MacRoot: View {
     @Environment(AppModel.self) private var model
     @Binding var editing: Share?
-    @State private var selection = Demo.shares.first { $0.name == Demo.screen }?.id
+    @ViewState private var selection = Demo.shares.first { $0.name == Demo.screen }?.id
 
     private var selected: Share? { model.shares.first { $0.id == selection } ?? model.shares.first }
 
@@ -72,7 +72,7 @@ private struct MacRoot: View {
                 EmptyShares { editing = Share() }
             }
         }
-        .sheet(item: $editing) { ShareEditor(share: $0).frame(width: 480, height: 520) }
+        .sheet(item: $editing) { ShareEditor(share: $0).frame(width: 520, height: 560) }
     }
 }
 
@@ -111,7 +111,7 @@ struct MenuBarPanel: View {
                     Spacer()
                     if status.isOn {
                         Button("Open in Finder", systemImage: "arrow.up.forward") { model.open(share) }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                            .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
                     }
                     MountToggle(share: share).controlSize(.small)
                 }
@@ -125,7 +125,7 @@ struct MenuBarPanel: View {
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.glass)
         }
         .padding(16).frame(width: 320)
     }
@@ -136,7 +136,7 @@ private struct TouchRoot: View {
     @Binding var editing: Share?
     @Namespace private var zoom
     /// Shares are pushed by id and folders by path, so it has to hold both.
-    @State private var path = Demo.screen == "detail" ? NavigationPath([Demo.shares[0].id]) : NavigationPath()
+    @ViewState private var path = Demo.screen == "detail" ? NavigationPath([Demo.shares[0].id]) : NavigationPath()
 
     var body: some View {
         NavigationStack(path: $path) {

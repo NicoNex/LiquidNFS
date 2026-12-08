@@ -6,8 +6,7 @@ ARCHS ?= arm64 x86_64
 
 CLT := /Library/Developer/CommandLineTools
 ifeq ($(shell xcode-select -p),$(CLT))
-# Without Xcode, SDK 27 lacks SwiftUI's macros; SDK 26.5 doesn't need them.
-export SDKROOT := $(lastword $(sort $(wildcard $(CLT)/SDKs/MacOSX26.*.sdk)))
+# Without Xcode, the testing macros have to be pointed out.
 TEST_FLAGS := -Xswiftc -plugin-path -Xswiftc $(CLT)/usr/lib/swift/host/plugins/testing
 endif
 
@@ -15,8 +14,12 @@ APP := build/LiquidNFS.app
 DMG := dist/LiquidNFS.dmg
 IPA := dist/LiquidNFS.ipa
 
+# SwiftPM labels the app with the oldest system it runs on instead of the SDK it was built with, and macOS decides
+# how the app looks by that label.
+stamp = vtool -set-build-version macos 26.0 $$(xcrun --sdk macosx --show-sdk-version) -replace -output $(1)/Contents/MacOS/LiquidNFS $(1)/Contents/MacOS/LiquidNFS 2>/dev/null
+
 .DEFAULT_GOAL := help
-.PHONY: help setup macos-app dmg ipa run demo install screenshots testtest-nfs xcodeproj ios-sim clean
+.PHONY: help setup macos-app dmg ipa run demo install screenshots test test-nfs xcodeproj ios-sim clean
 
 help: ## Show this list
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36mmake %-11s\033[0m %s\n", $$1, $$2}'
@@ -31,6 +34,7 @@ macos-app: setup ## Build the Mac app
 		cp "$$(swift build -c release --triple $$arch-apple-macosx26.0 --scratch-path .build/$$arch --show-bin-path)/LiquidNFS" build/LiquidNFS-$$arch || exit 1; \
 	done
 	@lipo -create $(ARCHS:%=build/LiquidNFS-%) -output $(APP)/Contents/MacOS/LiquidNFS && rm $(ARCHS:%=build/LiquidNFS-%)
+	@$(call stamp,$(APP))
 	@cp Support/macOS/Info.plist $(APP)/Contents/
 	@cp -R Support/macOS/AppIcon.icns Support/*.lproj LICENSE $(APP)/Contents/Resources/
 	@plutil -replace CFBundleShortVersionString -string $(VERSION) $(APP)/Contents/Info.plist
@@ -45,6 +49,8 @@ dmg: macos-app ## Build the Mac disk image
 	@echo "→ $(DMG)"
 
 run: macos-app ## Build and open the Mac app
+	@# It stays in the menu bar, and "open" would just bring the old one forward.
+	@pkill -x LiquidNFS && sleep 1 || true
 	@open $(APP)
 
 demo: macos-app ## Open the Mac app with made-up shares, no server needed
@@ -61,6 +67,7 @@ screenshots: setup ## Retake the Mac screenshots in docs/ (needs ImageMagick and
 	@swift build -c release --product LiquidNFS $(SHOT_FLAGS)
 	@mkdir -p build/shot.app/Contents/MacOS docs/screenshots && cp Support/macOS/Info.plist build/shot.app/Contents/
 	@cp "$$(swift build -c release $(SHOT_FLAGS) --show-bin-path)/LiquidNFS" build/shot.app/Contents/MacOS/
+	@$(call stamp,build/shot.app)
 	@codesign --force --sign - build/shot.app
 	$(call shot,docs/screenshots/mac-dark.png,LIQUIDNFS_DEMO=1)
 	$(call shot,docs/screenshots/mac-light.png,LIQUIDNFS_DEMO=Photos LIQUIDNFS_LIGHT=1)
@@ -69,7 +76,7 @@ screenshots: setup ## Retake the Mac screenshots in docs/ (needs ImageMagick and
 	@mkdir -p build/film
 	$(call shot,build/film/%03d.png,LIQUIDNFS_DEMO=1)
 	@magick mogrify -resize 1000 build/film/*.png 2>/dev/null; img2webp -loop 0 -lossy -q 62 -m 6 -d 60 build/film/*.png -o docs/screenshots/liquid.webp >/dev/null
-	@for f in docs/screenshots/*.png; do magick $$f -strip -resize 1800 -define png:compression-level=9 $$f; done
+	@for f in docs/screenshots/*.png; do magick $$f -strip -resize '1800>' -define png:compression-level=9 $$f; done
 
 test: setup ## Run the unit tests
 	@swift test $(TEST_FLAGS)

@@ -7,11 +7,11 @@ struct FileList: View {
     let share: Share
     let path: String
 
-    @State private var entries: [NFSEntry]?
-    @State private var failure: String?
-    @State private var attempt = 0
+    @ViewState private var entries: [NFSEntry]?
+    @ViewState private var failure: String?
+    @ViewState private var attempt = 0
     #if os(iOS)
-    @State private var opener = FileOpener()
+    @ViewState private var opener = FileOpener()
     #endif
 
     var body: some View {

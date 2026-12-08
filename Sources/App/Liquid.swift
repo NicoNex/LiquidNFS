@@ -16,7 +16,7 @@ struct LiquidTank: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appearsActive) private var appearsActive
     @Environment(Tilt.self) private var tilt: Tilt?
-    @State private var pointer: CGPoint?
+    @ViewState private var pointer: CGPoint?
 
     var body: some View {
         MetalLiquid(
