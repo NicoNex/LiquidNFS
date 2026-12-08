@@ -43,6 +43,7 @@ struct ShareDetail: View {
         .toolbar { ToolbarItem(placement: .title) { EmptyView() } }
         #else
         .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         #endif
         .toolbar {
             #if os(macOS)
@@ -116,8 +117,9 @@ private struct ShareHero: View {
 
     /// Droplets: the actions flow out of the status pill when the share comes on, and back in when it goes.
     private var actions: some View {
-        GlassEffectContainer(spacing: 24) {
-            HStack(spacing: 10) {
+        // Closer than the gap between them, so they only touch while one flows out of the other.
+        GlassEffectContainer(spacing: 6) {
+            HStack(spacing: 12) {
                 StatusPill(share: share, status: status).glassEffectID("status", in: glass)
                 if status.isOn {
                     Button { model.open(share) } label: {
@@ -141,9 +143,9 @@ private struct ShareHero: View {
     }
 }
 
-private extension View {
+extension View {
     func droplet() -> some View {
-        fontWeight(.semibold).padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 38).contentShape(.capsule)
+        fontWeight(.semibold).padding(.horizontal, 16).frame(minHeight: 40).contentShape(.capsule)
     }
 }
 

@@ -265,10 +265,10 @@ struct StatusPill: View {
             case .off: Image(systemName: "moon.zzz.fill")
             case .on: Image(systemName: "drop.fill").symbolEffect(.bounce, value: status)
             }
-            Text(summary(share, status)).fontWeight(.semibold).contentTransition(.numericText())
+            Text(summary(share, status)).contentTransition(.numericText())
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .droplet()
         .glassEffect(.clear.tint(.black.opacity(0.22)).interactive(), in: .capsule)
     }
 }
