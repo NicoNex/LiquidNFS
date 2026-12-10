@@ -43,9 +43,18 @@ final class Tilt {
         guard motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive else { return }
         motion.deviceMotionUpdateInterval = 1 / 30
         motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
-            guard let x = data?.gravity.x else { return }
-            // Gentle: a device lying flat or on its side would otherwise give wild angles.
-            MainActor.assumeIsolated { self?.lean = (self?.lean ?? 0) * 0.85 - max(-0.3, min(0.3, x)) * 0.15 }
+            guard let gravity = data?.gravity else { return }
+            MainActor.assumeIsolated {
+                // Gravity comes in the device's portrait axes; the liquid needs the screen's horizontal axis.
+                let x = switch UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }?.effectiveGeometry.interfaceOrientation {
+                case .landscapeLeft: gravity.y
+                case .landscapeRight: -gravity.y
+                case .portraitUpsideDown: -gravity.x
+                default: gravity.x
+                }
+                // Gentle: a device lying flat or on its side would otherwise give wild angles.
+                self?.lean = (self?.lean ?? 0) * 0.85 - max(-0.3, min(0.3, x)) * 0.15
+            }
         }
     }
 
