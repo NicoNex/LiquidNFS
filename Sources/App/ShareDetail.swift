@@ -8,6 +8,7 @@ struct ShareDetail: View {
     @Binding var editing: Share?
     @ViewState private var confirmingDelete = false
     @ViewState private var folders: [String] = []
+    @ViewState private var barHeight: CGFloat = 46
 
     var body: some View {
         #if os(macOS)
@@ -21,7 +22,7 @@ struct ShareDetail: View {
         let status = model.status(share)
         return ScrollView {
             VStack(spacing: 0) {
-                ShareHero(share: share, status: status, editing: $editing)
+                ShareHero(share: share, status: status, barHeight: barHeight, editing: $editing)
                 Group { if status.isOn {
                     FileList(share: share, path: "/").padding(.horizontal, 20).padding(.vertical, 16)
                 } else if case .failed(_, let hint?) = status {
@@ -34,8 +35,12 @@ struct ShareDetail: View {
                 .padding(.top, -28)
             }
         }
+        // Pulling down past the top shows this above the tank, so it continues the tank instead of a black band.
+        .background(alignment: .top) { share.hue.deepColor.frame(height: 440) }
         .background(.background)
         .ignoresSafeArea(edges: .top)
+        // The hero runs under the bars, so its content starts below them by hand.
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { barHeight = $0 }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .navigationTitle(share.name)
         #if os(iOS)
@@ -76,6 +81,7 @@ private struct ShareHero: View {
     @Namespace private var glass
     let share: Share
     let status: AppModel.Status
+    let barHeight: CGFloat
     @Binding var editing: Share?
 
     var body: some View {
@@ -87,7 +93,7 @@ private struct ShareHero: View {
 
     private var content: some View {
         VStack(alignment: .leading) {
-            Spacer().frame(height: 46)
+            Spacer().frame(height: barHeight)
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(share.name).font(.largeTitle.bold()).fontWidth(.expanded)
