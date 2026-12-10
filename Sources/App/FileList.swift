@@ -54,7 +54,7 @@ struct FileList: View {
                       allowedContentTypes: picking == .uploads ? [.item] : [.folder], allowsMultipleSelection: picking == .uploads) { [picking] result in
             guard case .success(let urls) = result, let picked = picking else { return }
             switch picked {
-            case .destination(let paths): if let folder = urls.first { opener.copy(share, paths, to: folder) }
+            case .destination(let paths): if let folder = urls.first { Transfers.shared.copy(share, paths, to: folder) }
             case .uploads: upload(urls)
             }
         }
@@ -135,7 +135,7 @@ struct FileList: View {
         return name.isEmpty || name == "." || name == ".." || name.contains("/") ? nil : name
     }
 
-    private func upload(_ urls: [URL]) { opener.upload(share, urls, into: path) { attempt += 1 } }
+    private func upload(_ urls: [URL]) { Transfers.shared.upload(share, urls, into: path) { attempt += 1 } }
 
     private func change(_ work: @escaping @Sendable (NFSClient) async throws -> Void) {
         opener.change(share, then: { done in

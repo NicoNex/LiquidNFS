@@ -54,7 +54,6 @@
 "Another disk is already mounted at %@." = "Un altro disco è già montato in %@.";
 "“%@” is in use. Close its files and try again." = "“%@” è in uso. Chiudi i suoi file e riprova.";
 "Can't play this file" = "Impossibile riprodurre il file";
-"Opening…" = "Apertura…";
 "Done" = "Fine";
 "Mount all network folders" = "Monta tutte le cartelle di rete";
 "Your NFS shares and how full they are." = "Le tue condivisioni NFS e quanto sono piene.";
@@ -63,8 +62,6 @@
 "This link points outside the share." = "Il collegamento porta fuori dalla condivisione.";
 "List" = "Elenco";
 "Grid" = "Griglia";
-"Copying…" = "Copia in corso…";
-"Uploading…" = "Caricamento…";
 "Select" = "Seleziona";
 "Select All" = "Seleziona tutto";
 "Deselect All" = "Deseleziona tutto";
@@ -83,4 +80,6 @@
 "Open" = "Apri";
 "OK" = "OK";
 "Too many nested folders" = "Troppe cartelle annidate";
-"Wait for the copy in progress to finish." = "Attendi la fine della copia in corso.";
+"%lld items" = "%lld elementi";
+"Uploading" = "Caricamento";
+"Downloading" = "Scaricamento";

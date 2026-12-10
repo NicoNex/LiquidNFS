@@ -14,6 +14,7 @@ struct RootView: View {
             TouchRoot(editing: $editing)
             #endif
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { TransferBar() }
         .focusedSceneValue(\.newShare) { editing = Share() }
         .alert(model.alert ?? "", isPresented: Binding { model.alert != nil } set: { if !$0 { model.alert = nil } }) {
             Button("OK") {}
