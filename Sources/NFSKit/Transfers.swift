@@ -37,8 +37,9 @@ extension NFSClient {
         }
     }
 
-    public func download(_ path: String, to url: URL, progress: Progress? = nil) async throws {
-        let size = try await stat(path).size
+    /// `size` saves asking the server, when a listing already told.
+    public func download(_ path: String, to url: URL, size: Int64? = nil, progress: Progress? = nil) async throws {
+        let size = if let size { size } else { try await stat(path).size }
         FileManager.default.createFile(atPath: url.path, contents: nil)
         let local = try FileHandle(forWritingTo: url)
         defer { try? local.close() }
@@ -85,6 +86,82 @@ extension NFSClient {
             throw error
         }
     }
+
+    /// Copies a file or a whole folder from the share into `folder` on this device, under a name not taken there.
+    @discardableResult
+    public func copy(_ path: String, into folder: URL, progress: Progress? = nil) async throws -> URL {
+        let entry = try await stat(path)
+        let url = folder.appending(path: await freeName(entry.name) { FileManager.default.fileExists(atPath: folder.appending(path: $0).path) })
+        do { try await copyOut(entry, path, url, progress, depth: 0) } catch {
+            try? FileManager.default.removeItem(at: url) // only what this call created: the name was free
+            throw error
+        }
+        return url
+    }
+
+    private func copyOut(_ entry: NFSEntry, _ path: String, _ url: URL, _ progress: Progress?, depth: Int) async throws {
+        guard entry.isDirectory else { return try await download(path, to: url, size: entry.size, progress: progress) }
+        // Listings follow links, so a link to a parent folder would go round forever.
+        guard depth < 64 else { throw NFSError(code: ELOOP, message: String(localized: "Too many nested folders")) }
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        try await eachChild(try await list(path), progress) { child, part in
+            // This disk may ignore case where the server doesn't: "a.jpg" and "A.jpg" must not land on one file.
+            let target = url.appending(path: await freeName(child.name) { FileManager.default.fileExists(atPath: url.appending(path: $0).path) })
+            try await copyOut(child, (path as NSString).appendingPathComponent(child.name), target, part, depth: depth + 1)
+        }
+    }
+
+    /// Copies a file or a whole folder from this device into the folder at `path` on the share, under a name not taken there.
+    public func copy(_ url: URL, into path: String, progress: Progress? = nil) async throws {
+        let name = try await freeName(url.lastPathComponent) { try await exists((path as NSString).appendingPathComponent($0)) }
+        try await copyIn(url, (path as NSString).appendingPathComponent(name), progress)
+    }
+
+    private func copyIn(_ url: URL, _ path: String, _ progress: Progress?) async throws {
+        guard try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { return try await upload(url, to: path, progress: progress) }
+        try await makeDirectory(path)
+        do {
+            try await eachChild(try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey]), progress) { child, part in
+                try await copyIn(child, (path as NSString).appendingPathComponent(child.lastPathComponent), part)
+            }
+        } catch {
+            // A file upload cleans up after itself; half a folder this made goes here, outside the cancelled task.
+            await Task.detached { try? await self.delete(path, recursive: true) }.value
+            throw error
+        }
+    }
+
+    /// Runs `body` on each item of a folder, giving each an equal share of `progress`.
+    private func eachChild<T>(_ items: [T], _ progress: Progress?, _ body: (T, Progress?) async throws -> Void) async throws {
+        progress?.totalUnitCount = Int64(max(items.count, 1))
+        for item in items {
+            if progress?.isCancelled == true { throw CancellationError() }
+            try Task.checkCancellation()
+            try await body(item, progress.map { Progress(totalUnitCount: 1, parent: $0, pendingUnitCount: 1) })
+        }
+        if items.isEmpty { progress?.completedUnitCount = 1 }
+    }
+
+    /// Renames, but never over another item. Names differing only in case may be the very same file on a case-insensitive server.
+    public func move(_ from: String, to: String) async throws {
+        if from.lowercased() != to.lowercased(), try await exists(to) { throw NFSError(code: EEXIST, message: "") }
+        try await rename(from, to: to)
+    }
+
+    public func exists(_ path: String) async throws -> Bool {
+        do { _ = try await stat(path); return true } catch let error as NFSError where error.kind == .notFound { return false }
+    }
+}
+
+/// "Photo.jpg", then "Photo 2.jpg", "Photo 3.jpg"…: the first that `taken` says is free, as Finder does.
+func freeName(_ name: String, taken: (String) async throws -> Bool) async rethrows -> String {
+    let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+    var candidate = name, n = 2
+    while try await taken(candidate) {
+        candidate = ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"
+        n += 1
+    }
+    return candidate
 }
 
 /// Random access for media players. Reads come from whole blocks, and once they turn sequential the

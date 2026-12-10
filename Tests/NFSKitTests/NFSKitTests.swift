@@ -69,6 +69,20 @@ func roundTripAgainstARealServer() async throws {
     try await nfs.delete(dir + "/doomed", recursive: true)
     #expect(try await nfs.list(dir).map(\.name) == ["a.bin"])
 
+    // Whole folders go both ways, beside what is already there rather than over it.
+    let tree = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: tree.appending(path: "Album/Inner"), withIntermediateDirectories: true)
+    try bytes.prefix(1000).write(to: tree.appending(path: "Album/Inner/p.jpg"))
+    try await nfs.copy(tree.appending(path: "Album"), into: dir)
+    try await nfs.copy(tree.appending(path: "Album"), into: dir)
+    #expect(try await Set(nfs.list(dir).map(\.name)) == ["a.bin", "Album", "Album 2"])
+    let out = try await nfs.copy(dir + "/Album", into: tree)
+    #expect(out.lastPathComponent == "Album 2")
+    #expect(try Data(contentsOf: out.appending(path: "Inner/p.jpg")) == bytes.prefix(1000))
+    await #expect(throws: NFSError.self) { try await nfs.move(dir + "/Album", to: dir + "/Album 2") }
+    try await nfs.delete(dir + "/Album", recursive: true)
+    try await nfs.delete(dir + "/Album 2", recursive: true)
+
     let back = local.appendingPathExtension("back")
     try await nfs.download(dir + "/a.bin", to: back)
     #expect(try Data(contentsOf: back) == bytes)
@@ -89,4 +103,11 @@ func roundTripAgainstARealServer() async throws {
     let saved = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"media","host":"nas","export":"/a","version":"v3","port":0,"readOnly":false,"mounted":true}]"#
     let share = try JSONDecoder().decode([Share].self, from: Data(saved.utf8))[0]
     #expect(share.showsThumbnails)
+}
+
+@Test func copiesGetTheFirstFreeName() async {
+    let taken: Set = ["a.jpg", "a 2.jpg", "notes"]
+    #expect(await freeName("a.jpg") { taken.contains($0) } == "a 3.jpg")
+    #expect(await freeName("notes") { taken.contains($0) } == "notes 2")
+    #expect(await freeName("b.jpg") { taken.contains($0) } == "b.jpg")
 }
