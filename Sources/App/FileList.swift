@@ -7,13 +7,21 @@ struct FileList: View {
     let share: Share
     let path: String
 
+    /// The file picker is one for both, as SwiftUI shows only the last of several on a view.
+    private enum Picking: Equatable { case destination([String]), uploads }
+
     @ViewState private var entries: [NFSEntry]?
     @ViewState private var failure: String?
     @ViewState private var attempt = 0
     @AppStorage("filesAsGrid") private var asGrid = false
-    #if os(iOS)
     @ViewState private var opener = FileOpener()
-    #endif
+    @ViewState private var selecting = false
+    @ViewState private var selected: Set<String> = []
+    @ViewState private var picking: Picking?
+    @ViewState private var deleting: [String] = []
+    @ViewState private var renaming: String?
+    @ViewState private var creatingFolder = false
+    @ViewState private var newName = ""
 
     var body: some View {
         LazyVStack(spacing: 0) {
@@ -28,7 +36,7 @@ struct FileList: View {
                 } else {
                     ForEach(entries) { entry in
                         row(entry)
-                        Divider().padding(.leading, 58)
+                        Divider().padding(.leading, selecting ? 94 : 58)
                     }
                 }
             } else {
@@ -36,16 +44,104 @@ struct FileList: View {
             }
         }
         .task(id: attempt) { await load() }
-        .toolbar {
+        .toolbar { toolbar }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !share.readOnly else { return false }
+            upload(urls)
+            return true
+        }
+        .fileImporter(isPresented: Binding { picking != nil } set: { if !$0 { picking = nil } },
+                      allowedContentTypes: picking == .uploads ? [.item] : [.folder], allowsMultipleSelection: picking == .uploads) { [picking] result in
+            guard case .success(let urls) = result, let picked = picking else { return }
+            switch picked {
+            case .destination(let paths): if let folder = urls.first { opener.copy(share, paths, to: folder) }
+            case .uploads: upload(urls)
+            }
+        }
+        .confirmationDialog(deleting.count == 1 ? "Delete “\(deleting[0])”?" : "Delete \(deleting.count) items?",
+                            isPresented: Binding { !deleting.isEmpty } set: { if !$0 { deleting = [] } }) {
+            Button("Delete", role: .destructive) { [deleting] in
+                let paths = deleting.map(full)
+                change { nfs in for path in paths { try await nfs.delete(path, recursive: true) } }
+            }
+        } message: { Text("They are deleted from the server for good.") }
+        .alert("Rename", isPresented: Binding { renaming != nil } set: { if !$0 { renaming = nil } }) {
+            TextField("Name", text: $newName)
+            Button("Rename") { [renaming] in
+                guard let old = renaming, let name = validName, name != old else { return }
+                let (from, to) = (full(old), full(name))
+                change { try await $0.move(from, to: to) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("New Folder", isPresented: $creatingFolder) {
+            TextField("Name", text: $newName)
+            Button("Create") {
+                guard let name = validName else { return }
+                let folder = full(name)
+                change { try await $0.makeDirectory(folder) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .modifier(FileOpenerPresenter(opener: opener))
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        if selecting {
+            #if os(iOS)
+            let placement = ToolbarItemPlacement.bottomBar
+            #else
+            let placement = ToolbarItemPlacement.primaryAction
+            #endif
+            ToolbarItemGroup(placement: placement) {
+                // load() keeps the selection within the entries, so equal counts mean all of them.
+                let all = selected.count == entries?.count
+                Button(all ? "Deselect All" : "Select All") { selected = all ? [] : Set(entries?.map(\.name) ?? []) }
+                Button("Copy to…", systemImage: "square.and.arrow.down") { picking = .destination(selected.map(full)) }
+                    .disabled(selected.isEmpty)
+                if !share.readOnly {
+                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = selected.sorted() }.disabled(selected.isEmpty)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button("Done", systemImage: "checkmark") { withAnimation(.smooth) { selecting = false } }.buttonStyle(.glassProminent)
+            }
+        } else {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Select", systemImage: "checkmark.circle") { selected = []; withAnimation(.smooth) { selecting = true } }
+                    .disabled(entries?.isEmpty ?? true)
+            }
+            if !share.readOnly {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu("Add", systemImage: "plus") {
+                        Button("New Folder", systemImage: "folder.badge.plus") { newName = ""; creatingFolder = true }
+                        Button("Upload Files", systemImage: "square.and.arrow.up") { picking = .uploads }
+                    }
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button(asGrid ? "List" : "Grid", systemImage: asGrid ? "list.bullet" : "square.grid.2x2") {
                     withAnimation(.smooth) { asGrid.toggle() }
                 }
             }
         }
-        #if os(iOS)
-        .modifier(FileOpenerPresenter(opener: opener))
-        #endif
+    }
+
+    private func full(_ name: String) -> String { (path as NSString).appendingPathComponent(name) }
+
+    /// A name the server can take as one item in this folder, or nil.
+    private var validName: String? {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty || name == "." || name == ".." || name.contains("/") ? nil : name
+    }
+
+    private func upload(_ urls: [URL]) { opener.upload(share, urls, into: path) { attempt += 1 } }
+
+    private func change(_ work: @escaping @Sendable (NFSClient) async throws -> Void) {
+        opener.change(share, then: { done in
+            if done { selecting = false }
+            attempt += 1
+        }, work)
     }
 
     private func load() async {
@@ -56,23 +152,38 @@ struct FileList: View {
                 $0.isDirectory != $1.isDirectory ? $0.isDirectory : $0.name.localizedStandardCompare($1.name) == .orderedAscending
             }
             withAnimation(.smooth) { entries = sorted }
+            selected.formIntersection(sorted.map(\.name))
         } catch is CancellationError {
         } catch { failure = error.localizedDescription }
     }
 
     @ViewBuilder private func row(_ entry: NFSEntry) -> some View {
-        let full = (path as NSString).appendingPathComponent(entry.name)
-        let label = FileRow(share: share, path: full, entry: entry, asTile: asGrid)
-        if entry.isDirectory {
-            NavigationLink(value: full) { label }.buttonStyle(.plain)
-        } else {
-            Button {
+        let full = full(entry.name)
+        let isSelected = selected.contains(entry.name)
+        let label = FileRow(share: share, path: full, entry: entry, asTile: asGrid, selected: selecting ? isSelected : nil)
+        Group {
+            if selecting {
+                Button { selected.formSymmetricDifference([entry.name]) } label: { label }
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+            } else if entry.isDirectory {
+                NavigationLink(value: full) { label }
+            } else {
+                Button { opener.open(share, full, entry) } label: { label }
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if !entry.isDirectory {
+                Button("Quick Look", systemImage: "eye") { opener.open(share, full, entry) }
                 #if os(macOS)
-                model.open(share, path: full)
-                #else
-                opener.open(share, full, entry)
+                Button("Open", systemImage: "arrow.up.forward.app") { model.open(share, path: full) }
                 #endif
-            } label: { label }.buttonStyle(.plain)
+            }
+            Button("Copy to…", systemImage: "square.and.arrow.down") { picking = .destination([full]) }
+            if !share.readOnly {
+                Button("Rename…", systemImage: "pencil") { newName = entry.name; renaming = entry.name }
+                Button("Delete", systemImage: "trash", role: .destructive) { deleting = [entry.name] }
+            }
         }
     }
 }
@@ -82,6 +193,8 @@ private struct FileRow: View {
     let path: String
     let entry: NFSEntry
     let asTile: Bool
+    /// Whether it's picked, while picking.
+    let selected: Bool?
     @ViewState private var thumbnail: CGImage?
 
     private var symbol: String {
@@ -96,11 +209,13 @@ private struct FileRow: View {
             if asTile {
                 VStack(spacing: 6) {
                     Color.clear.aspectRatio(1, contentMode: .fit).overlay { icon }
+                        .overlay(alignment: .topTrailing) { check.padding(6) }
                     Text(entry.name).font(.callout).lineLimit(2, reservesSpace: true).truncationMode(.middle).multilineTextAlignment(.center)
                     Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
             } else {
                 HStack(spacing: 14) {
+                    check
                     icon.frame(width: 44, height: 44)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(entry.name).lineLimit(1).truncationMode(.middle)
@@ -137,6 +252,17 @@ private struct FileRow: View {
                 .foregroundStyle(entry.isDirectory ? AnyShapeStyle(share.hue.bodyColor) : AnyShapeStyle(.secondary))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(asTile ? AnyShapeStyle(.fill.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: corner, style: .continuous))
+        }
+    }
+
+    @ViewBuilder private var check: some View {
+        if let selected {
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .font(.title2).symbolRenderingMode(.palette)
+                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary), selected ? AnyShapeStyle(share.hue.bodyColor) : AnyShapeStyle(.clear))
+                .background(asTile ? AnyShapeStyle(.thinMaterial) : AnyShapeStyle(.clear), in: .circle)
+                .contentTransition(.symbolEffect(.replace))
+                .transition(.scale.combined(with: .opacity))
         }
     }
 
