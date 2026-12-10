@@ -16,7 +16,7 @@ targets:
   LiquidNFS:
     type: application
     platform: iOS
-    sources: [Sources/App, Support/iOS/Assets.xcassets, Support/en.lproj, Support/it.lproj]
+    sources: [Sources/App, Support/iOS/Assets.xcassets, { path: Support, includes: ["*.lproj/*"] }]
     dependencies:
       - { package: NFSKit, product: NFSKit }
       - { target: Files }
@@ -34,6 +34,8 @@ targets:
         UIBackgroundModes: [audio]
         NSLocalNetworkUsageDescription: LiquidNFS connects to the NFS servers you add.
         ITSAppUsesNonExemptEncryption: false
+    # Automatic signing adds the app group to the App ID only when the capability is declared here.
+    attributes: &caps { SystemCapabilities: { com.apple.ApplicationGroups.iOS: { enabled: 1 } } }
     entitlements:
       path: build/iOS/App.entitlements
       properties: &group
@@ -44,7 +46,7 @@ targets:
   Files:
     type: app-extension
     platform: iOS
-    sources: [Sources/FileProvider, Support/en.lproj, Support/it.lproj]
+    sources: [Sources/FileProvider, { path: Support, includes: ["*.lproj/*"] }]
     dependencies: [{ package: NFSKit, product: NFSKit }]
     info:
       path: build/iOS/Files-Info.plist
@@ -58,12 +60,13 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FileProviderExtension
           NSExtensionFileProviderDocumentGroup: group.dev.liquidnfs
           NSExtensionFileProviderSupportsEnumeration: true
+    attributes: *caps
     entitlements: { path: build/iOS/Files.entitlements, properties: *group }
     settings: { PRODUCT_BUNDLE_IDENTIFIER: dev.liquidnfs.app.files }
   Widgets:
     type: app-extension
     platform: iOS
-    sources: [Sources/Widgets, Sources/App/Hue.swift, Sources/App/MountAllIntent.swift, Support/en.lproj, Support/it.lproj]
+    sources: [Sources/Widgets, Sources/App/Hue.swift, Sources/App/MountAllIntent.swift, { path: Support, includes: ["*.lproj/*"] }]
     dependencies: [{ package: NFSKit, product: NFSKit }]
     info:
       path: build/iOS/Widgets-Info.plist
@@ -73,6 +76,7 @@ targets:
         CFBundleDisplayName: LiquidNFS
         AppGroup: group.dev.liquidnfs
         NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+    attributes: *caps
     entitlements: { path: build/iOS/Widgets.entitlements, properties: *group }
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: dev.liquidnfs.app.widgets
