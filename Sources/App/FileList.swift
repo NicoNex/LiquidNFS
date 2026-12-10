@@ -10,6 +10,7 @@ struct FileList: View {
     @ViewState private var entries: [NFSEntry]?
     @ViewState private var failure: String?
     @ViewState private var attempt = 0
+    @AppStorage("filesAsGrid") private var asGrid = false
     #if os(iOS)
     @ViewState private var opener = FileOpener()
     #endif
@@ -22,15 +23,26 @@ struct FileList: View {
                 } description: { Text(failure) } actions: { Button("Try Again") { attempt += 1 }.buttonStyle(.glass) }
             } else if let entries {
                 if entries.isEmpty { ContentUnavailableView("Empty folder", systemImage: "folder") }
-                ForEach(entries) { entry in
-                    row(entry)
-                    Divider().padding(.leading, 58)
+                if asGrid {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 16)], spacing: 20) { ForEach(entries, content: row) }
+                } else {
+                    ForEach(entries) { entry in
+                        row(entry)
+                        Divider().padding(.leading, 58)
+                    }
                 }
             } else {
                 ProgressView().padding(40)
             }
         }
         .task(id: attempt) { await load() }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(asGrid ? "List" : "Grid", systemImage: asGrid ? "list.bullet" : "square.grid.2x2") {
+                    withAnimation(.smooth) { asGrid.toggle() }
+                }
+            }
+        }
         #if os(iOS)
         .modifier(FileOpenerPresenter(opener: opener))
         #endif
@@ -50,8 +62,9 @@ struct FileList: View {
 
     @ViewBuilder private func row(_ entry: NFSEntry) -> some View {
         let full = (path as NSString).appendingPathComponent(entry.name)
+        let label = FileRow(share: share, path: full, entry: entry, asTile: asGrid)
         if entry.isDirectory {
-            NavigationLink(value: full) { FileRow(share: share, path: full, entry: entry) }.buttonStyle(.plain)
+            NavigationLink(value: full) { label }.buttonStyle(.plain)
         } else {
             Button {
                 #if os(macOS)
@@ -59,7 +72,7 @@ struct FileList: View {
                 #else
                 opener.open(share, full, entry)
                 #endif
-            } label: { FileRow(share: share, path: full, entry: entry) }.buttonStyle(.plain)
+            } label: { label }.buttonStyle(.plain)
         }
     }
 }
@@ -68,6 +81,7 @@ private struct FileRow: View {
     let share: Share
     let path: String
     let entry: NFSEntry
+    let asTile: Bool
     @ViewState private var thumbnail: CGImage?
 
     private var symbol: String {
@@ -78,16 +92,27 @@ private struct FileRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
-            icon.frame(width: 44, height: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.name).lineLimit(1).truncationMode(.middle)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+        Group {
+            if asTile {
+                VStack(spacing: 6) {
+                    Color.clear.aspectRatio(1, contentMode: .fit).overlay { icon }
+                    Text(entry.name).font(.callout).lineLimit(2, reservesSpace: true).truncationMode(.middle).multilineTextAlignment(.center)
+                    Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else {
+                HStack(spacing: 14) {
+                    icon.frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.name).lineLimit(1).truncationMode(.middle)
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if entry.isDirectory { Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary) }
+                }
+                .padding(.vertical, 7)
             }
-            Spacer()
-            if entry.isDirectory { Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary) }
         }
-        .padding(.vertical, 7).contentShape(.rect)
+        .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .task(id: share.showsThumbnails ? entry : nil) {
             guard share.showsThumbnails else { return thumbnail = nil }
@@ -99,18 +124,23 @@ private struct FileRow: View {
 
     @ViewBuilder private var icon: some View {
         if let thumbnail {
-            Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
-                .frame(width: 44, height: 44)
-                .clipShape(.rect(cornerRadius: 10, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.1)) }
+            // The overlay sizes the image to the slot, so scaledToFill can't spill past it.
+            Color.clear.overlay { Image(decorative: thumbnail, scale: 1).resizable().scaledToFill() }
+                .clipShape(.rect(cornerRadius: corner, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(.primary.opacity(0.1)) }
                 .overlay {
                     if entry.type?.conforms(to: .movie) == true { Image(systemName: "play.fill").font(.caption).foregroundStyle(.white).shadow(radius: 3) }
                 }
                 .transition(.opacity)
         } else {
-            Image(systemName: symbol).font(.title3).foregroundStyle(entry.isDirectory ? AnyShapeStyle(share.hue.bodyColor) : AnyShapeStyle(.secondary))
+            Image(systemName: symbol).font(asTile ? .system(size: 40) : .title3)
+                .foregroundStyle(entry.isDirectory ? AnyShapeStyle(share.hue.bodyColor) : AnyShapeStyle(.secondary))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(asTile ? AnyShapeStyle(.fill.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: corner, style: .continuous))
         }
     }
+
+    private var corner: CGFloat { asTile ? 16 : 10 }
 
     private var detail: String {
         let date = entry.modified.formatted(date: .abbreviated, time: .omitted)
