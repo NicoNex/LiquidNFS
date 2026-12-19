@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import NFSKit
+import CNFS
 
 @Test func v4PathsDropLeadingFolders() {
     #expect(NFSClient.v4Candidates("/srv/nfs4/media") == ["/srv/nfs4/media", "/nfs4/media", "/media"])
@@ -23,8 +24,10 @@ import Testing
     var a = Share(); a.host = "nas"; a.export = "/a"
     var b = a; b.name = "Renamed"; b.mounted = true
     #expect(a.connectsLike(b))
+    b.libnfs = "timeo=150"
+    #expect(!a.connectsLike(b) && a.mountsLike(b))
     b.export = "/b"
-    #expect(!a.connectsLike(b))
+    #expect(!a.connectsLike(b) && !a.mountsLike(b))
 }
 
 /// `make test-nfs` starts a server on this port and sets the variable.
@@ -110,4 +113,30 @@ func roundTripAgainstARealServer() async throws {
     #expect(await freeName("a.jpg") { taken.contains($0) } == "a 3.jpg")
     #expect(await freeName("notes") { taken.contains($0) } == "notes 2")
     #expect(await freeName("b.jpg") { taken.contains($0) } == "b.jpg")
+}
+
+@Test func libnfsTuningKeepsOnlyWholeNumbersLibnfsAccepts() {
+    let parsed = LibnfsOption.parse("dircache=0&version=3&timeo=150&retrans=&timeo2=1")
+    #expect(parsed == [.dircache: "0", .timeo: "150"])
+    #expect(LibnfsOption.format(parsed) == "timeo=150&dircache=0")
+    #expect(LibnfsOption.format([:]) == nil)
+    #expect(!LibnfsOption.timeo.isValid("50") && LibnfsOption.timeo.isValid("100") && LibnfsOption.timeo.isValid(""))
+    #expect(!LibnfsOption.autoreconnect.isValid("-1") && LibnfsOption.autoreconnect.isValid("0"))
+    #expect(!LibnfsOption.timeo.isValid("99999999") && !LibnfsOption.retrans.isValid("1.5"))
+    #expect(LibnfsOption.parse("timeo=50&rsize=4096") == [.rsize: "4096"])
+}
+
+@Test func libnfsTuningReachesTheContext() throws {
+    let nfs = try #require(nfs_init_context())
+    defer { nfs_destroy_context(nfs) }
+    #expect(NFSClient.applyTuning("timeo=150&dircache=0", nfs) == 0)
+    #expect(nfs_get_timeout(nfs) == 15_000)
+    #expect(NFSClient.applyTuning(nil, nfs) == 0)
+}
+
+@Test func defaultNamesFollowTheExportOrTheServer() {
+    var share = Share(); share.host = "nas"; share.export = "/volume1/media"
+    #expect(share.defaultName == "media")
+    share.export = "/"
+    #expect(share.defaultName == "nas")
 }

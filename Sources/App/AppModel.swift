@@ -107,8 +107,9 @@ final class AppModel {
             return setMounted(true, edited)
         }
         // Nothing about the connection changed, so what's open on it can stay open.
-        if edited.name == old.name, edited.connectsLike(old) {
-            update(old.id) { $0.showsThumbnails = edited.showsThumbnails }
+        // NFSPool renews LiquidNFS's own connections once it sees the share changed.
+        if edited.name == old.name, edited.mountsLike(old) {
+            update(old.id) { ($0.showsThumbnails, $0.libnfs) = (edited.showsThumbnails, edited.libnfs) }
             if old.mounted, !status(old).isOn { await connect(old.id) }
             return
         }
@@ -122,18 +123,34 @@ final class AppModel {
         do { if !stays, !Demo.isOn { try await Mounter.unmount(old) } } catch { return alert = error.localizedDescription }
         statuses[old.id] = .off
         await NFSPool.shared.drop(old.id)
-        if !edited.connectsLike(old) { edited.capacity = nil }
+        if !edited.mountsLike(old) { edited.capacity = nil }
         edited.mounted = old.mounted
         update(old.id) { $0 = edited }
         if edited.mounted { await connect(edited.id) }
     }
 
-    func delete(_ share: Share) async {
-        do { if !Demo.isOn { try await Mounter.unmount(share) } } catch { return alert = error.localizedDescription }
-        await NFSPool.shared.drop(share.id)
-        withAnimation(.smooth) { shares.removeAll { $0.id == share.id } }
-        statuses[share.id] = nil
+    /// Unmounts all of them at once and forgets those that came down; one that's busy stays, with an alert.
+    /// True when every one is gone.
+    @discardableResult
+    func delete(_ gone: [Share]) async -> Bool {
+        let results = await withTaskGroup { group in
+            for share in gone {
+                group.addTask { () -> (Share.ID, String?) in
+                    do { if !Demo.isOn { try await Mounter.unmount(share) } } catch { return (share.id, error.localizedDescription) }
+                    await NFSPool.shared.drop(share.id)
+                    return (share.id, nil)
+                }
+            }
+            var results: [(Share.ID, String?)] = []
+            for await result in group { results.append(result) }
+            return results
+        }
+        let removed = Set(results.filter { $0.1 == nil }.map(\.0))
+        withAnimation(.smooth) { shares.removeAll { removed.contains($0.id) } }
+        for id in removed { statuses[id] = nil }
         persist()
+        if let failure = results.lazy.compactMap(\.1).first { alert = failure }
+        return removed.count == gone.count
     }
 
     private func update(_ id: Share.ID, _ change: (inout Share) -> Void) {

@@ -15,6 +15,7 @@ struct LiquidTank: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.liquidBehindSheet) private var behindSheet
     @Environment(Tilt.self) private var tilt: Tilt?
     @ViewState private var pointer: CGPoint?
 
@@ -22,13 +23,25 @@ struct LiquidTank: View {
         MetalLiquid(
             level: Float(max(0.08, share.capacity?.fraction ?? 0.3)), on: on, hue: share.hue, headroom: Float(headroom),
             lean: Float(tilt?.lean ?? 0), pointer: pointer, still: reduceMotion || scenePhase == .background,
-            // Nobody is looking closely at a window behind others: save the battery.
-            framesPerSecond: appearsActive ? 60 : 30)
+            // Nobody looks closely at a window behind others or liquid behind a sheet, whose glass would blur every frame.
+            framesPerSecond: appearsActive && !behindSheet ? 60 : 30)
+            // Its UIKit host would take touches: a pull down from the liquid must reach the scroll view and close the folder.
+            .allowsHitTesting(false)
+            // On the colour behind, which SwiftUI hit-tests itself, so the pointer still stirs the liquid.
+            .background(share.hue.deepColor)
             .onContinuousHover { phase in
                 if case .active(let point) = phase { pointer = point } else { pointer = nil }
             }
-            .background(share.hue.deepColor)
             .accessibilityHidden(true)
+    }
+}
+
+// Written out: the @Entry macro needs Xcode's plugins, and the Mac app builds with the Command Line Tools.
+private struct LiquidBehindSheetKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var liquidBehindSheet: Bool {
+        get { self[LiquidBehindSheetKey.self] }
+        set { self[LiquidBehindSheetKey.self] = newValue }
     }
 }
 

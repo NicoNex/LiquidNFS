@@ -256,14 +256,7 @@ private struct FileRow: View {
     }
 
     @ViewBuilder private var check: some View {
-        if let selected {
-            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .font(.title2).symbolRenderingMode(.palette)
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary), selected ? AnyShapeStyle(share.hue.bodyColor) : AnyShapeStyle(.clear))
-                .background(asTile ? AnyShapeStyle(.thinMaterial) : AnyShapeStyle(.clear), in: .circle)
-                .contentTransition(.symbolEffect(.replace))
-                .transition(.scale.combined(with: .opacity))
-        }
+        if let selected { SelectionCheck(selected: selected, hue: share.hue, onGlass: asTile).font(.title2) }
     }
 
     private var corner: CGFloat { asTile ? 16 : 10 }
@@ -271,5 +264,22 @@ private struct FileRow: View {
     private var detail: String {
         let date = entry.modified.formatted(date: .abbreviated, time: .omitted)
         return entry.isDirectory ? date : "\(entry.size.formatted(.byteCount(style: .file))) · \(date)"
+    }
+}
+
+/// The tick of select mode, on file rows, tiles and share cards.
+struct SelectionCheck: View {
+    let selected: Bool
+    let hue: Hue
+    /// Over a picture or the liquid, where a bare circle would get lost.
+    var onGlass = false
+
+    var body: some View {
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary), selected ? AnyShapeStyle(hue.bodyColor) : AnyShapeStyle(.clear))
+            .background(onGlass ? AnyShapeStyle(.thinMaterial) : AnyShapeStyle(.clear), in: .circle)
+            .contentTransition(.symbolEffect(.replace))
+            .transition(.scale.combined(with: .opacity))
     }
 }

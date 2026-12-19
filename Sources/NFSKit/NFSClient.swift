@@ -92,7 +92,7 @@ public final class NFSClient: @unchecked Sendable {
 
     // MARK: Connecting
 
-    public static func connect(to share: Share, timeout: Int32 = 10_000) async throws -> NFSClient {
+    public static func connect(to share: Share, timeout: Int32 = defaultTimeout) async throws -> NFSClient {
         do { return try await onThread { try connectNow(share, timeout) } } catch var error as NFSError {
             error.whileConnecting = true
             throw error
@@ -153,7 +153,7 @@ public final class NFSClient: @unchecked Sendable {
         nfs4_set_client_name(nfs, "LiquidNFS \(UUID().uuidString)")
         withUnsafeBytes(of: UInt64.random(in: .min ... .max)) { nfs4_set_verifier(nfs, $0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
         nfs_set_timeout(nfs, timeout)
-        nfs_set_autoreconnect(nfs, 3) // bounded: a vanished server must fail calls, not hang them
+        nfs_set_autoreconnect(nfs, defaultAutoreconnect) // bounded: a vanished server must fail calls, not hang them
         if share.port > 0 {
             nfs_set_nfsport(nfs, Int32(share.port))
             if share.mountPort > 0 { nfs_set_mountport(nfs, Int32(share.mountPort)) }
@@ -163,6 +163,7 @@ public final class NFSClient: @unchecked Sendable {
         if let gid = share.gid { nfs_set_gid(nfs, Int32(clamping: gid)) }
         if share.readOnly { nfs_set_readonly(nfs, 1) }
         var rc = nfs_set_version(nfs, dialect)
+        if rc == 0 { rc = applyTuning(share.libnfs, nfs) } // last, so each one overrides the settings above
         if rc == 0 { rc = nfs_mount(nfs, share.host, path) }
         if rc == 0, nfs_mt_service_thread_start(nfs) != 0 { nfs_umount(nfs); rc = -EAGAIN }
         guard rc == 0 else {
@@ -170,6 +171,19 @@ public final class NFSClient: @unchecked Sendable {
             throw error(nfs, rc)
         }
         return NFSClient(nfs, version: dialect, path: path, readOnly: share.readOnly)
+    }
+
+    /// Milliseconds; the editor shows them as libnfs' timeo, in tenths of a second.
+    public static let defaultTimeout: Int32 = 10_000
+    static let defaultAutoreconnect: Int32 = 3
+
+    /// Re-formatted from the parsed values, so only known keys with whole numbers reach libnfs.
+    static func applyTuning(_ options: String?, _ nfs: OpaquePointer) -> Int32 {
+        guard let options = LibnfsOption.format(LibnfsOption.parse(options)) else { return 0 }
+        // No host: libnfs then reads everything after "?" as arguments, and parsing applies each one to nfs.
+        guard let url = nfs_parse_url_incomplete(nfs, "nfs://?\(options)") else { return -EINVAL }
+        nfs_destroy_url(url)
+        return 0
     }
 
     /// NFSv4 paths start at the server's pseudo-root, so "/srv/nfs4/media" may be served as "/media".

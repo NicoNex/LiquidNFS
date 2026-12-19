@@ -10,6 +10,18 @@ struct ShareEditor: View {
     @ViewState private var searching = false
     @ViewState private var ticked: Set<String> = []
     @ViewState private var test: Test?
+    /// As typed, so a value on its way to a valid one isn't dropped mid-word.
+    @ViewState private var tuning: [LibnfsOption: String]
+    @ViewState private var tuningShown: Bool
+
+    init(share: Share) {
+        var share = share
+        if share.name == share.defaultName { share.name = "" } // the default, not typed: let it follow the address
+        let tuning = LibnfsOption.parse(share.libnfs)
+        _share = ViewState(initialValue: share)
+        _tuning = ViewState(initialValue: tuning)
+        _tuningShown = ViewState(initialValue: !tuning.isEmpty)
+    }
 
     private enum Test: Equatable { case running, ok(String), failed(String, String?) }
 
@@ -23,31 +35,45 @@ struct ShareEditor: View {
             copy.host = host
             copy.export = path.hasPrefix("/") ? path : "/" + path
             let name = share.name.trimmingCharacters(in: .whitespaces)
-            let last = (copy.export as NSString).lastPathComponent
-            copy.name = !name.isEmpty && paths.count == 1 ? name : (last == "/" ? host : last)
+            copy.name = !name.isEmpty && paths.count == 1 ? name : copy.defaultName
+            copy.libnfs = LibnfsOption.format(tuning)
             return copy
         }
     }
-    private var canSave: Bool { !host.isEmpty && !results.isEmpty }
+    private var tuningValid: Bool { tuning.allSatisfy { $0.key.isValid($0.value) } }
+    private var canSave: Bool { !host.isEmpty && !results.isEmpty && tuningValid }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Server") {
-                    TextField("Address", text: $share.host, prompt: Text(verbatim: "nas.local"))
+                if ticked.count < 2 {
+                    Section {
+                        // The prompt shows the name it gets when left empty, which follows the address.
+                        labeled("Name", TextField("Name", text: $share.name, prompt: Text(verbatim: results.first?.defaultName ?? String(localized: "Optional"))))
+                    } footer: {
+                        Text("How the folder is called here and in \(filesApp). Leave it empty to name it after the shared folder.")
+                    }
+                }
+                Section {
+                    labeled("Address", TextField("Address", text: $share.host, prompt: Text(verbatim: "nas.local"))
                         .autocorrectionDisabled()
                     #if os(iOS)
                         .textInputAutocapitalization(.never).keyboardType(.URL)
                     #endif
+                    )
                     if isNew, searching || !found.isEmpty { exports }
                     if ticked.isEmpty {
-                        TextField("Shared path", text: $share.export, prompt: Text(verbatim: "/volume1/media"))
+                        labeled("Shared path", TextField("Shared path", text: $share.export, prompt: Text(verbatim: "/volume1/media"))
                             .autocorrectionDisabled()
                         #if os(iOS)
                             .textInputAutocapitalization(.never)
                         #endif
+                        )
                     }
-                    if ticked.count < 2 { TextField("Name", text: $share.name, prompt: Text("Optional")) }
+                } header: {
+                    Text("Server")
+                } footer: {
+                    Text("The name or IP address of your NAS, and the path of the folder it shares over NFS.")
                 }
                 #if os(macOS)
                 if test != nil { Section { testResult } }
@@ -58,17 +84,40 @@ struct ShareEditor: View {
                 }
                 #endif
                 Section("Advanced") {
-                    Toggle("Read only", isOn: $share.readOnly)
-                    Toggle("Show previews", isOn: $share.showsThumbnails)
-                    Picker("Protocol", selection: $share.version) {
+                    Toggle(isOn: $share.readOnly) {
+                        Text("Read only")
+                        Text("Files can be opened and copied, but not changed, added or deleted.")
+                    }
+                    Toggle(isOn: $share.showsThumbnails) {
+                        Text("Show previews")
+                        Text("Pictures of photos, videos, songs and PDFs instead of plain icons. Turn off on slow connections.")
+                    }
+                    Picker(selection: $share.version) {
                         Text("Automatic").tag(NFSVersion.auto)
                         Text(verbatim: "NFSv4").tag(NFSVersion.v4)
                         Text(verbatim: "NFSv3").tag(NFSVersion.v3)
+                    } label: {
+                        Text("Protocol")
+                        Text("The NFS version to speak. Automatic tries NFSv4, then NFSv3.")
                     }
-                    number("Port", Binding { share.port == 0 ? nil : share.port } set: { share.port = min(max($0 ?? 0, 0), 65535) })
+                    number("Port", "Where the server listens for NFS. Empty asks the server; most use 2049.",
+                           Binding { share.port == 0 ? nil : share.port } set: { share.port = min(max($0 ?? 0, 0), 65535) })
                     #if os(iOS)
-                    number("User ID (UID)", $share.uid)
-                    number("Group ID (GID)", $share.gid)
+                    number("User ID (UID)", "Who the server thinks you are. Set it to the owner of the files on the NAS if you get “permission denied”.", $share.uid)
+                    number("Group ID (GID)", "The group the server thinks you belong to, for files shared with a group.", $share.gid)
+                    #endif
+                }
+                Section {
+                    // A value libnfs would refuse keeps the group open, so what blocks Save stays in sight.
+                    DisclosureGroup("libnfs Tuning", isExpanded: Binding { tuningShown || !tuningValid } set: { tuningShown = $0 }) {
+                        ForEach(LibnfsOption.allCases, id: \.self, content: tuningRow)
+                        Button("Reset All") { tuning = [:] }.disabled(tuning.isEmpty)
+                    }
+                } footer: {
+                    #if os(macOS)
+                    Text("Passed straight to libnfs when LiquidNFS browses the folder; the Finder uses the Mac's own NFS client. An empty field keeps the default shown in it.")
+                    #else
+                    Text("Passed straight to libnfs. An empty field keeps the default shown in it.")
                     #endif
                 }
             }
@@ -138,10 +187,61 @@ struct ShareEditor: View {
         }
     }
 
-    private func number(_ title: LocalizedStringKey, _ value: Binding<Int?>) -> some View {
-        TextField(title, value: value, format: .number.grouping(.never), prompt: Text("Automatic"))
-        #if os(iOS)
-            .keyboardType(.numberPad)
+    private func tuningRow(_ option: LibnfsOption) -> some View {
+        let value = tuning[option] ?? ""
+        let valid = option.isValid(value)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(verbatim: option.rawValue).monospaced().foregroundStyle(valid ? Color.primary : .red)
+                Spacer()
+                TextField(option.rawValue, text: Binding { value } set: { tuning[option] = $0.isEmpty ? nil : $0 },
+                          prompt: Text(verbatim: option.defaultValue))
+                    .labelsHidden().monospacedDigit().multilineTextAlignment(.trailing).frame(maxWidth: 110)
+                #if os(iOS)
+                    .keyboardType(.numberPad)
+                #endif
+                Button("Reset \(option.rawValue)", systemImage: "arrow.counterclockwise") { tuning[option] = nil }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(value.isEmpty)
+            }
+            Text(about(option)).font(.footnote).foregroundStyle(valid ? Color.secondary : .red)
+        }
+    }
+
+    private func about(_ option: LibnfsOption) -> LocalizedStringKey {
+        switch option {
+        case .timeo: "How long to wait for the server, in tenths of a second. At least 100."
+        case .retrans: "Retries before a call gives up."
+        case .autoreconnect: "Reconnect attempts after the connection drops."
+        case .dircache: "Cache folder listings: 1 on, 0 off."
+        case .rsize: "Largest read, in bytes, on NFSv3; the server can lower it. NFSv4 uses the server's."
+        case .wsize: "Largest write, in bytes, on NFSv3; the server can lower it. NFSv4 uses the server's."
+        case .readdirBuffer: "Bytes asked for in each folder listing request."
+        }
+    }
+
+    private func number(_ title: LocalizedStringKey, _ about: LocalizedStringKey, _ value: Binding<Int?>) -> some View {
+        LabeledContent {
+            TextField(title, value: value, format: .number.grouping(.never), prompt: Text("Automatic"))
+                .labelsHidden().multilineTextAlignment(.trailing)
+            #if os(iOS)
+                .keyboardType(.numberPad)
+            #endif
+        } label: {
+            Text(title)
+            Text(about)
+        }
+    }
+
+    /// The title stays beside the field once it's filled, where a bare TextField on iOS would show only the value.
+    private func labeled(_ title: LocalizedStringKey, _ field: some View) -> some View {
+        LabeledContent(title) { field.labelsHidden().multilineTextAlignment(.trailing) }
+    }
+
+    private var filesApp: String {
+        #if os(macOS)
+        String(localized: "the Finder")
+        #else
+        String(localized: "Files")
         #endif
     }
 

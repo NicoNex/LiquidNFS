@@ -14,8 +14,9 @@ struct RootView: View {
             TouchRoot(editing: $editing)
             #endif
         }
+        .environment(\.liquidBehindSheet, editing != nil)
         .safeAreaInset(edge: .bottom, spacing: 0) { TransferBar() }
-        .focusedSceneValue(\.newShare) { editing = Share() }
+        .focusedSceneValue(\.newShare) { editing = editing ?? Share() }
         .alert(model.alert ?? "", isPresented: Binding { model.alert != nil } set: { if !$0 { model.alert = nil } }) {
             Button("OK") {}
         }
@@ -50,18 +51,30 @@ struct EmptyShares: View {
 private struct MacRoot: View {
     @Environment(AppModel.self) private var model
     @Binding var editing: Share?
-    @ViewState private var selection = Demo.shares.first { $0.name == Demo.screen }?.id
+    @ViewState private var selection: Set<Share.ID> = Set(Demo.shares.filter { $0.name == Demo.screen }.map(\.id))
+    @ViewState private var removing: Set<Share.ID> = []
 
-    private var selected: Share? { model.shares.first { $0.id == selection } ?? model.shares.first }
+    private var selected: Share? { model.shares.first { selection.contains($0.id) } ?? model.shares.first }
+    /// What the sidebar highlights: the picked shares still there, or else the one on show.
+    private var highlighted: Set<Share.ID> {
+        let live = selection.filter { id in model.shares.contains { $0.id == id } }
+        return live.isEmpty ? selected.map { [$0.id] } ?? [] : live
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(selection: Binding { selected?.id } set: { selection = $0 }) {
+            List(selection: Binding { highlighted } set: { selection = $0 }) {
                 ForEach(model.shares) { ShareLabel(share: $0, status: model.status($0)).padding(.vertical, 4).tag($0.id) }
             }
+            .contextMenu(forSelectionType: Share.ID.self) { ids in
+                Button("Remove", systemImage: "trash", role: .destructive) { removing = ids }
+                    .disabled(ids.isEmpty)
+            }
+            .onDeleteCommand { removing = highlighted }
+            .modifier(RemoveSharesDialog(ids: $removing))
             .navigationSplitViewColumnWidth(min: 210, ideal: 240)
             .safeAreaBar(edge: .bottom) {
-                Button { editing = Share() } label: {
+                Button { editing = editing ?? Share() } label: {
                     Label("Add Network Folder", systemImage: "plus").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glass).controlSize(.large).padding(12)
@@ -70,12 +83,12 @@ private struct MacRoot: View {
             if let share = selected {
                 ShareDetail(share: share, editing: $editing).id(share.id)
             } else {
-                EmptyShares { editing = Share() }
+                EmptyShares { editing = editing ?? Share() }
             }
         }
         .sheet(item: $editing) { ShareEditor(share: $0).frame(width: 520, height: 560) }
         #if SCREENSHOTS
-        .onReceive(NotificationCenter.default.publisher(for: Screenshots.show)) { selection = $0.object as? Share.ID }
+        .onReceive(NotificationCenter.default.publisher(for: Screenshots.show)) { selection = ($0.object as? Share.ID).map { [$0] } ?? [] }
         #endif
     }
 }
@@ -141,12 +154,15 @@ private struct TouchRoot: View {
     @Namespace private var zoom
     /// Shares are pushed by id and folders by path, so it has to hold both.
     @ViewState private var path = Demo.screen == "detail" ? NavigationPath([Demo.shares[0].id]) : NavigationPath()
+    @ViewState private var selecting = false
+    @ViewState private var selected: Set<Share.ID> = []
+    @ViewState private var removing: Set<Share.ID> = []
 
     var body: some View {
         NavigationStack(path: $path) {
             Group {
                 if model.shares.isEmpty {
-                    EmptyShares { editing = Share() }
+                    EmptyShares { editing = editing ?? Share() }
                 } else {
                     grid
                 }
@@ -159,7 +175,21 @@ private struct TouchRoot: View {
                 }
             }
             .toolbar {
-                if !model.shares.isEmpty {
+                if selecting {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        let all = selected.count == model.shares.count
+                        Button(all ? "Deselect All" : "Select All") { selected = all ? [] : Set(model.shares.map(\.id)) }
+                        Spacer()
+                        Button("Remove", systemImage: "trash", role: .destructive) { removing = selected }
+                            .disabled(selected.isEmpty)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done", systemImage: "checkmark") { withAnimation(.smooth) { selecting = false } }.buttonStyle(.glassProminent)
+                    }
+                } else if !model.shares.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Select", systemImage: "checkmark.circle") { selected = []; withAnimation(.smooth) { selecting = true } }
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu("More", systemImage: "ellipsis") {
                             Button("Mount All", systemImage: "play") { model.setAll(true) }
@@ -168,16 +198,21 @@ private struct TouchRoot: View {
                     }
                     ToolbarSpacer(.flexible, placement: .bottomBar)
                     ToolbarItem(placement: .bottomBar) {
-                        Button("Add Network Folder", systemImage: "plus") { editing = Share() }
+                        // A second tap while the sheet comes up would present a new one over it.
+                        Button("Add Network Folder", systemImage: "plus") { editing = editing ?? Share() }
                             .buttonStyle(.glassProminent)
                     }
-                    .matchedTransitionSource(id: "add", in: zoom)
                 }
             }
+            .modifier(RemoveSharesDialog(ids: $removing) { selecting = false })
+            .onChange(of: model.shares.isEmpty) { if $1 { selecting = false } }
             .sheet(item: $editing) { share in
+                // No zoom out of the + button: on iPad the morph came up late, sometimes stalled halfway, and looked different
+                // each time. Just short of .large, because a sheet at full height loses its glass and turns solid.
                 ShareEditor(share: share)
-                    .presentationDetents([.medium, .large])
-                    .navigationTransition(.zoom(sourceID: "add", in: zoom))
+                    .presentationDetents([.medium, .fraction(0.94)])
+                    // Scrolling moves the form, not the sheet.
+                    .presentationContentInteraction(.scrolls)
             }
         }
     }
@@ -186,10 +221,19 @@ private struct TouchRoot: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 16)], spacing: 16) {
                 ForEach(model.shares) { share in
-                    NavigationLink(value: share.id) { ShareCard(share: share) }
+                    Group {
+                        if selecting {
+                            let isSelected = selected.contains(share.id)
+                            Button { selected.formSymmetricDifference([share.id]) } label: { ShareCard(share: share) }
+                                .overlay(alignment: .topTrailing) { SelectionCheck(selected: isSelected, hue: share.hue, onGlass: true).font(.title).padding(20) }
+                                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        } else {
+                            NavigationLink(value: share.id) { ShareCard(share: share) }
+                                // Outside the link, so flipping the switch never opens the folder.
+                                .overlay(alignment: .topTrailing) { MountToggle(share: share).padding(20) }
+                        }
+                    }
                         .buttonStyle(.plain)
-                        // Outside the link, so flipping the switch never opens the folder.
-                        .overlay(alignment: .topTrailing) { MountToggle(share: share).padding(20) }
                         .matchedTransitionSource(id: share.id, in: zoom)
                         .scrollTransition { content, phase in
                             content.scaleEffect(phase.isIdentity ? 1 : 0.94).opacity(phase.isIdentity ? 1 : 0.7)
@@ -236,6 +280,27 @@ func summary(_ share: Share, _ status: AppModel.Status) -> String {
     case .connecting: String(localized: "Connecting…")
     case .failed(let message, _): message
     case .on(let version): share.capacity.map { String(localized: "\($0.free.formatted(.byteCount(style: .file))) free") } ?? version
+    }
+}
+
+/// Asks before taking `shares` out of the app, then unmounts and forgets them; their files stay on the server.
+struct RemoveSharesDialog: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var ids: Set<Share.ID>
+    var done: () -> Void = {}
+
+    func body(content: Content) -> some View {
+        let shares = model.shares.filter { ids.contains($0.id) }
+        return content.confirmationDialog(
+            shares.count == 1 ? Text("Remove “\(shares[0].name)”?") : Text("Remove \(shares.count) folders?"),
+            isPresented: Binding { !shares.isEmpty } set: { if !$0 { ids = [] } }
+        ) {
+            Button("Remove", role: .destructive) {
+                Task { if await model.delete(shares) { done() } }
+            }
+        } message: {
+            Text("Files on the server are not touched.")
+        }
     }
 }
 

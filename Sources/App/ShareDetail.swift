@@ -6,7 +6,7 @@ struct ShareDetail: View {
     @Environment(\.dismiss) private var dismiss
     let share: Share
     @Binding var editing: Share?
-    @ViewState private var confirmingDelete = false
+    @ViewState private var removing: Set<Share.ID> = []
     @ViewState private var folders: [String] = []
     @ViewState private var barHeight: CGFloat = 46
 
@@ -57,22 +57,15 @@ struct ShareDetail: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu("More", systemImage: "ellipsis") {
                     Button("Edit", systemImage: "pencil") { editing = share }
-                    Button("Remove", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                    Button("Remove", systemImage: "trash", role: .destructive) { removing = [share.id] }
                 }
             }
         }
-        .confirmationDialog("Remove “\(share.name)”?", isPresented: $confirmingDelete) {
-            Button("Remove", role: .destructive) {
-                Task {
-                    await model.delete(share)
-                    #if os(iOS)
-                    dismiss()
-                    #endif
-                }
-            }
-        } message: {
-            Text("Files on the server are not touched.")
-        }
+        .modifier(RemoveSharesDialog(ids: $removing) {
+            #if os(iOS)
+            dismiss()
+            #endif
+        })
     }
 }
 
