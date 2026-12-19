@@ -16,7 +16,7 @@ struct RootView: View {
         }
         .environment(\.liquidBehindSheet, editing != nil)
         .safeAreaInset(edge: .bottom, spacing: 0) { TransferBar() }
-        .focusedSceneValue(\.newShare) { editing = editing ?? Share() }
+        .focusedSceneValue(\.newShare) { $editing.addNew() }
         .alert(model.alert ?? "", isPresented: Binding { model.alert != nil } set: { if !$0 { model.alert = nil } }) {
             Button("OK") {}
         }
@@ -25,6 +25,11 @@ struct RootView: View {
         #endif
         .task { if Demo.screen == "editor" { editing = Demo.shares[0] } }
     }
+}
+
+private extension Binding<Share?> {
+    /// Keeps the share being edited: a second tap while the sheet comes up would present a new one over it.
+    func addNew() { wrappedValue = wrappedValue ?? Share() }
 }
 
 struct EmptyShares: View {
@@ -74,7 +79,7 @@ private struct MacRoot: View {
             .modifier(RemoveSharesDialog(ids: $removing))
             .navigationSplitViewColumnWidth(min: 210, ideal: 240)
             .safeAreaBar(edge: .bottom) {
-                Button { editing = editing ?? Share() } label: {
+                Button { $editing.addNew() } label: {
                     Label("Add Network Folder", systemImage: "plus").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glass).controlSize(.large).padding(12)
@@ -83,10 +88,17 @@ private struct MacRoot: View {
             if let share = selected {
                 ShareDetail(share: share, editing: $editing).id(share.id)
             } else {
-                EmptyShares { editing = editing ?? Share() }
+                EmptyShares { $editing.addNew() }
             }
         }
         .sheet(item: $editing) { ShareEditor(share: $0).frame(width: 520, height: 560) }
+        .alert("Force “\(model.stuck.map(\.name).formatted())” to reconnect?", isPresented: Binding { !model.stuck.isEmpty } set: { if !$0 { model.stuck = [] } },
+               presenting: model.stuck) { shares in
+            Button("Force Reconnect", role: .destructive) { model.forceReconnect(shares) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("It got stuck while the Mac slept, and no file on it opens any more. Changes other apps haven't finished saving to it will be lost.")
+        }
         #if SCREENSHOTS
         .onReceive(NotificationCenter.default.publisher(for: Screenshots.show)) { selection = ($0.object as? Share.ID).map { [$0] } ?? [] }
         #endif
@@ -113,6 +125,11 @@ struct MenuBarPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
 
+    private func openMain() {
+        openWindow(id: "main")
+        NSApp.activate()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -135,16 +152,15 @@ struct MenuBarPanel: View {
             }
             Divider()
             HStack {
-                Button("Open LiquidNFS") {
-                    openWindow(id: "main")
-                    NSApp.activate()
-                }
+                Button("Open LiquidNFS", action: openMain)
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(.glass)
         }
         .padding(16).frame(width: 320)
+        // Only the main window shows these.
+        .onChange(of: model.alert != nil || !model.stuck.isEmpty, initial: true) { if $1 { openMain() } }
     }
 }
 #else
@@ -162,7 +178,7 @@ private struct TouchRoot: View {
         NavigationStack(path: $path) {
             Group {
                 if model.shares.isEmpty {
-                    EmptyShares { editing = editing ?? Share() }
+                    EmptyShares { $editing.addNew() }
                 } else {
                     grid
                 }
@@ -198,14 +214,12 @@ private struct TouchRoot: View {
                     }
                     ToolbarSpacer(.flexible, placement: .bottomBar)
                     ToolbarItem(placement: .bottomBar) {
-                        // A second tap while the sheet comes up would present a new one over it.
-                        Button("Add Network Folder", systemImage: "plus") { editing = editing ?? Share() }
+                        Button("Add Network Folder", systemImage: "plus") { $editing.addNew() }
                             .buttonStyle(.glassProminent)
                     }
                 }
             }
             .modifier(RemoveSharesDialog(ids: $removing) { selecting = false })
-            .onChange(of: model.shares.isEmpty) { if $1 { selecting = false } }
             .sheet(item: $editing) { share in
                 // No zoom out of the + button: on iPad the morph came up late, sometimes stalled halfway, and looked different
                 // each time. Just short of .large, because a sheet at full height loses its glass and turns solid.
@@ -221,18 +235,17 @@ private struct TouchRoot: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 16)], spacing: 16) {
                 ForEach(model.shares) { share in
-                    Group {
-                        if selecting {
-                            let isSelected = selected.contains(share.id)
-                            Button { selected.formSymmetricDifference([share.id]) } label: { ShareCard(share: share) }
-                                .overlay(alignment: .topTrailing) { SelectionCheck(selected: isSelected, hue: share.hue, onGlass: true).font(.title).padding(20) }
-                                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        } else {
-                            NavigationLink(value: share.id) { ShareCard(share: share) }
-                                // Outside the link, so flipping the switch never opens the folder.
-                                .overlay(alignment: .topTrailing) { MountToggle(share: share).padding(20) }
+                    let isSelected = selecting && selected.contains(share.id)
+                    // One button for both modes: a new card would fill its liquid from empty again.
+                    Button { if selecting { selected.formSymmetricDifference([share.id]) } else { path.append(share.id) } } label: { ShareCard(share: share) }
+                        // Outside the button, so flipping the switch never opens the folder.
+                        .overlay(alignment: .topTrailing) {
+                            Group {
+                                if selecting { SelectionCheck(selected: isSelected, hue: share.hue, onGlass: true).font(.title) } else { MountToggle(share: share) }
+                            }
+                            .padding(20)
                         }
-                    }
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                         .buttonStyle(.plain)
                         .matchedTransitionSource(id: share.id, in: zoom)
                         .scrollTransition { content, phase in

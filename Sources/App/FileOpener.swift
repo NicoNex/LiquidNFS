@@ -14,11 +14,23 @@ final class FileOpener {
     var stream: Stream?
     /// The download of the file asked for last: a newer one replaces it.
     @ObservationIgnored private var opening: Transfers.Job?
+    #if os(macOS)
+    @ObservationIgnored private var checking: Task<Void, Never>?
+    #endif
 
     func open(_ share: Share, _ path: String, _ entry: NFSEntry) {
         guard !Demo.isOn else { return }
         #if os(macOS)
-        preview = Mounter.mountPoint(share).appending(path: path)
+        let url = Mounter.mountPoint(share).appending(path: path)
+        checking?.cancel()
+        checking = Task {
+            do {
+                try await Mounter.check(share, url)
+                if !Task.isCancelled { preview = url }
+            } catch {
+                if !Task.isCancelled { AppModel.shared.report(error) }
+            }
+        }
         #else
         let type = entry.type
         opening?.cancel()
@@ -43,6 +55,14 @@ final class FileOpener {
         #endif
     }
 
+    #if os(macOS)
+    /// Left open, or opened by a check that ends late, Quick Look would reach for the file on waking, on the main thread, before the share is back.
+    func willSleep() {
+        checking?.cancel()
+        preview = nil
+    }
+    #endif
+
     /// A quick change on the server, like a rename: no progress to show, only an error if it fails.
     func change(_ share: Share, then done: @escaping (_ succeeded: Bool) -> Void, _ work: @escaping @Sendable (NFSClient) async throws -> Void) {
         guard !Demo.isOn else { return }
@@ -66,7 +86,9 @@ struct FileOpenerPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .quickLookPreview($opener.preview)
-            #if os(iOS)
+            #if os(macOS)
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in opener.willSleep() }
+            #else
             // The Mac previews the file on the share itself; here it's a downloaded copy.
             .onChange(of: opener.preview) { old, new in if new == nil, let old { opener.closePreview(old) } }
             .fullScreenCover(item: $opener.stream) { stream in

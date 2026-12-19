@@ -17,7 +17,14 @@ final class AppModel {
     private(set) var statuses: [Share.ID: Status] = [:]
     /// Something the user asked for went wrong outside a share's own card.
     var alert: String?
+    #if os(macOS)
+    /// Shares only a forced unmount can bring back, which the user has to allow.
+    var stuck: [Share] = []
+    #endif
     @ObservationIgnored private let monitor = NWPathMonitor()
+    @ObservationIgnored private var reconnecting: Task<Void, Never>?
+    /// The one that hasn't begun yet.
+    @ObservationIgnored private var queuedReconnect: Task<Void, Never>?
 
     private init() {
         shares = Demo.isOn ? Demo.shares : ShareStore.load()
@@ -31,6 +38,15 @@ final class AppModel {
             Task { @MainActor in await self?.reconnect() }
         }
         monitor.start(queue: .main)
+        #if os(macOS)
+        // Sleep can break a mount without the network ever changing.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(3)) // Wi-Fi needs a moment
+                await self?.reconnect()
+            }
+        }
+        #endif
     }
 
     func status(_ share: Share) -> Status { statuses[share.id] ?? .off }
@@ -48,6 +64,9 @@ final class AppModel {
 
     private func connect(_ id: Share.ID) async {
         guard let share = shares.first(where: { $0.id == id }), status(share) != .connecting else { return }
+        #if os(macOS)
+        stuck.removeAll { $0.id == id } // what comes next says whether it still is
+        #endif
         // One that is already on stays so while it's checked, or its file list would blink.
         let wasOn = status(share).isOn
         if !wasOn { withAnimation(.smooth) { statuses[id] = .connecting } }
@@ -61,13 +80,16 @@ final class AppModel {
                 (try? await nfs.capacity(), nfs.majorVersion, nfs.servedPath)
             }
             let protocolName = try await Mounter.mount(share, version: version, servedPath: path)
-            // Deleted or switched off while the server was answering.
-            guard shares.first(where: { $0.id == id })?.mounted == true else { return try await Mounter.unmount(share) }
+            // Deleted, switched off or edited while the server was answering.
+            guard let now = shares.first(where: { $0.id == id }), now.mounted, now.name == share.name, now.mountsLike(share) else { return try await Mounter.unmount(share) }
             if protocolName != nil || !wasOn { withAnimation(.smooth) { statuses[id] = .on(protocolName ?? "NFS") } }
             if let found, found.total > 0 { withAnimation(.smooth) { update(id) { $0.capacity = found } } }
         } catch {
             let hint = (error as? LocalizedError)?.recoverySuggestion
             withAnimation(.smooth) { statuses[id] = .failed(error.localizedDescription, hint: hint) }
+            #if os(macOS)
+            if error is Mounter.Stuck { stuck.append(share) }
+            #endif
         }
     }
 
@@ -84,8 +106,20 @@ final class AppModel {
         }
     }
 
+    /// One at a time: waking and the network coming back ask for it together, and two would fight over a stuck mount.
     func reconnect() async {
         guard !Demo.isOn else { return }
+        if let queuedReconnect { return await queuedReconnect.value }
+        let task = Task { [reconnecting] in
+            await reconnecting?.value
+            queuedReconnect = nil
+            await reconnectNow()
+        }
+        (reconnecting, queuedReconnect) = (task, task)
+        await task.value
+    }
+
+    private func reconnectNow() async {
         await NFSPool.shared.dropAll()
         await withTaskGroup { group in
             for share in shares where share.mounted { group.addTask { await self.connect(share.id) } }
@@ -109,7 +143,8 @@ final class AppModel {
         // Nothing about the connection changed, so what's open on it can stay open.
         // NFSPool renews LiquidNFS's own connections once it sees the share changed.
         if edited.name == old.name, edited.mountsLike(old) {
-            update(old.id) { ($0.showsThumbnails, $0.libnfs) = (edited.showsThumbnails, edited.libnfs) }
+            (edited.mounted, edited.capacity) = (old.mounted, old.capacity)
+            update(old.id) { $0 = edited }
             if old.mounted, !status(old).isOn { await connect(old.id) }
             return
         }
@@ -133,7 +168,7 @@ final class AppModel {
     /// True when every one is gone.
     @discardableResult
     func delete(_ gone: [Share]) async -> Bool {
-        let results = await withTaskGroup { group in
+        let (removed, failure) = await withTaskGroup { group in
             for share in gone {
                 group.addTask { () -> (Share.ID, String?) in
                     do { if !Demo.isOn { try await Mounter.unmount(share) } } catch { return (share.id, error.localizedDescription) }
@@ -141,15 +176,14 @@ final class AppModel {
                     return (share.id, nil)
                 }
             }
-            var results: [(Share.ID, String?)] = []
-            for await result in group { results.append(result) }
-            return results
+            var removed: Set<Share.ID> = [], failure: String?
+            for await (id, error) in group { if let error { failure = error } else { removed.insert(id) } }
+            return (removed, failure)
         }
-        let removed = Set(results.filter { $0.1 == nil }.map(\.0))
         withAnimation(.smooth) { shares.removeAll { removed.contains($0.id) } }
         for id in removed { statuses[id] = nil }
         persist()
-        if let failure = results.lazy.compactMap(\.1).first { alert = failure }
+        if let failure { alert = failure }
         return removed.count == gone.count
     }
 
@@ -168,6 +202,28 @@ final class AppModel {
 
 extension AppModel {
     func open(_ share: Share, path: String = "/") {
-        Task { do { try await Mounter.open(share, path: path) } catch { alert = error.localizedDescription } }
+        Task {
+            do { try await Mounter.open(share, path: path) } catch { report(error) }
+        }
     }
+
+    /// Says what went wrong with a file, and repairs the mount if that's why.
+    func report(_ error: Error) {
+        alert = error.localizedDescription
+        #if os(macOS)
+        if error is Mounter.NotAnswering { Task { await reconnect() } }
+        #endif
+    }
+
+    #if os(macOS)
+    func forceReconnect(_ shares: [Share]) {
+        Task {
+            for share in shares {
+                // It may have come back by itself while the question was on screen.
+                do { if try await Mounter.isFailing(share) { try await Mounter.unmount(share, force: true, timeout: 20) } } catch { alert = error.localizedDescription }
+            }
+            await reconnect()
+        }
+    }
+    #endif
 }

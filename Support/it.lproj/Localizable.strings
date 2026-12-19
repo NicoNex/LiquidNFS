@@ -52,6 +52,11 @@
 "Check the shared path." = "Controlla il percorso condiviso.";
 "macOS couldn't mount the share." = "macOS non è riuscito a montare la condivisione.";
 "Another disk is already mounted at %@." = "Un altro disco è già montato in %@.";
+"“%@” isn't answering. Reconnecting: try again in a moment." = "“%@” non risponde. Riconnessione in corso: riprova tra un momento.";
+"“%@” got stuck while the Mac slept." = "“%@” si è bloccata durante lo stop del Mac.";
+"Force “%@” to reconnect?" = "Forzare la riconnessione di “%@”?";
+"Force Reconnect" = "Forza riconnessione";
+"It got stuck while the Mac slept, and no file on it opens any more. Changes other apps haven't finished saving to it will be lost." = "Si è bloccata durante lo stop del Mac e i suoi file non si aprono più. Le modifiche che altre app non hanno finito di salvarci andranno perse.";
 "“%@” is in use. Close its files and try again." = "“%@” è in uso. Chiudi i suoi file e riprova.";
 "Can't play this file" = "Impossibile riprodurre il file";
 "Done" = "Fine";

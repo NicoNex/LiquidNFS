@@ -98,6 +98,9 @@ private struct MetalLiquid: ViewRepresentable {
         let view = MTKView(frame: .zero, device: LiquidRenderer.gpu?.device)
         view.colorPixelFormat = .bgra8Unorm
         view.delegate = context.coordinator
+        #if os(macOS)
+        context.coordinator.animate(view)
+        #endif
         return view
     }
 
@@ -109,12 +112,16 @@ private struct MetalLiquid: ViewRepresentable {
         liquid.pull.target = pointer == nil ? 0 : 26
         if liquid.isOn != on { liquid.isOn = on; liquid.slosh.velocity += on ? 0.9 : -0.5 }
         if still { liquid.settle() }
-        view.preferredFramesPerSecond = framesPerSecond
-        view.isPaused = still
         view.enableSetNeedsDisplay = still
         #if os(macOS)
+        view.isPaused = true // the renderer's own display link draws
+        let rate = Float(framesPerSecond)
+        liquid.link?.preferredFrameRateRange = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
+        liquid.link?.isPaused = still
         if still { view.needsDisplay = true }
         #else
+        view.preferredFramesPerSecond = framesPerSecond
+        view.isPaused = still
         if still { view.setNeedsDisplay() }
         #endif
     }
@@ -122,6 +129,7 @@ private struct MetalLiquid: ViewRepresentable {
     #if os(macOS)
     func makeNSView(context: Context) -> MTKView { make(context) }
     func updateNSView(_ view: MTKView, context: Context) { update(view, context) }
+    static func dismantleNSView(_ view: MTKView, coordinator: LiquidRenderer) { coordinator.link?.invalidate() } // it retains the renderer
     #else
     func makeUIView(context: Context) -> MTKView { make(context) }
     func updateUIView(_ view: MTKView, context: Context) { update(view, context) }
@@ -178,6 +186,20 @@ private final class LiquidRenderer: NSObject, MTKViewDelegate {
     var headroom: Float = 0, lean: Float = 0
     var pointer = CGPoint.zero
     var isOn: Bool?
+
+    #if os(macOS)
+    private(set) var link: CADisplayLink?
+    private weak var view: MTKView?
+
+    /// MTKView's own timer can stay stopped after the Mac sleeps and its displays come back; this one follows the view's display.
+    func animate(_ view: MTKView) {
+        self.view = view
+        link = view.displayLink(target: self, selector: #selector(tick))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func tick() { view?.draw() }
+    #endif
 
     private static let start = CACurrentMediaTime()
     private var last = CACurrentMediaTime()
