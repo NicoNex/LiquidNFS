@@ -181,12 +181,8 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
             if moved {
                 let folder = try self.node(parent)
                 let target = (try self.path(folder) as NSString).appendingPathComponent(name)
-                // Differing only in case may be the very same file on a case-insensitive server.
-                if target.lowercased() != path.lowercased(), try await self.existing(target) != nil { throw NSFileProviderError(.filenameCollision) }
-                if target != path {
-                    try await self.nfs { [path] in try await $0.rename(path, to: target) }
-                    try self.nodes().move(node.id, to: folder.id, name: name)
-                }
+                try await self.nfs { [path] in try await $0.move(path, to: target) }
+                try self.nodes().move(node.id, to: folder.id, name: name)
                 path = target
             }
             node = try self.node(identifier)
@@ -316,8 +312,9 @@ final class Enumerator: NSObject, NSFileProviderEnumerator, @unchecked Sendable 
                 let folder = identifier == .workingSet ? nil : try owner.node(identifier).id
                 for id in try folder.map({ [$0] }) ?? owner.nodes().listedFolders() {
                     if folder == nil, try owner.nodes().path(id) == nil { continue } // its parent is gone
-                    do { observer.value.didUpdate(try await list(id)) } catch let error as NFSError where error.kind == .notFound && folder == nil {
-                        try owner.nodes().markGone(id)
+                    do { observer.value.didUpdate(try await list(id)) } catch let error as NFSError where error.kind != .unreachable && folder == nil {
+                        // One folder that can't be read, say after its permissions changed, must not stop the others.
+                        if error.kind == .notFound { try owner.nodes().markGone(id) }
                     }
                 }
                 let gone = try owner.nodes().gone(since: since, in: folder)

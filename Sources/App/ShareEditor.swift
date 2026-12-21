@@ -248,6 +248,7 @@ struct ShareEditor: View {
     private func search() async {
         found = []
         ticked = []
+        searching = false // the search this one replaces left it on
         guard isNew, host.count > 2, !Demo.isOn else { return }
         try? await Task.sleep(for: .milliseconds(700)) // until typing pauses
         guard !Task.isCancelled else { return }
@@ -270,11 +271,13 @@ struct ShareEditor: View {
         guard let target = results.first else { return }
         test = .running
         Task {
+            let result: Test
             do {
                 let client = try await NFSClient.connect(to: target)
                 _ = try await client.list("/")
-                test = .ok(String(localized: "Connected with NFSv\(client.majorVersion)"))
-            } catch { test = .failed(error.localizedDescription, (error as? LocalizedError)?.recoverySuggestion) }
+                result = .ok(String(localized: "Connected with NFSv\(client.majorVersion)"))
+            } catch { result = .failed(error.localizedDescription, (error as? LocalizedError)?.recoverySuggestion) }
+            if results.first == target { test = result } // or it was edited meanwhile
         }
     }
 }

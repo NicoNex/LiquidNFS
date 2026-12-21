@@ -59,7 +59,8 @@ final class Tilt {
             guard let gravity = data?.gravity else { return }
             MainActor.assumeIsolated {
                 // Gravity comes in the device's portrait axes; the liquid needs the screen's horizontal axis.
-                let x = switch UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }?.effectiveGeometry.interfaceOrientation {
+                let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+                let x = switch scene?.effectiveGeometry.interfaceOrientation {
                 case .landscapeLeft: gravity.y
                 case .landscapeRight: -gravity.y
                 case .portraitUpsideDown: -gravity.x

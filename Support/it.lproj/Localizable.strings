@@ -58,7 +58,6 @@
 "Force Reconnect" = "Forza riconnessione";
 "It got stuck while the Mac slept, and no file on it opens any more. Changes other apps haven't finished saving to it will be lost." = "Si è bloccata durante lo stop del Mac e i suoi file non si aprono più. Le modifiche che altre app non hanno finito di salvarci andranno perse.";
 "“%@” is in use. Close its files and try again." = "“%@” è in uso. Chiudi i suoi file e riprova.";
-"Can't play this file" = "Impossibile riprodurre il file";
 "Done" = "Fine";
 "Mount all network folders" = "Monta tutte le cartelle di rete";
 "Your NFS shares and how full they are." = "Le tue condivisioni NFS e quanto sono piene.";

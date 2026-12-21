@@ -141,7 +141,8 @@ public final class NFSClient: @unchecked Sendable {
         case .auto:
             // v4 first: one port, so it gets through firewalls. A server that times out would only do it again on v3.
             do { return try v4() } catch let e as NFSError where !e.message.lowercased().contains("timed out") {
-                return try attempt(3, share.export)
+                // A server without v3 can't be reached there: when it refused on v4, that is the real reason.
+                do { return try attempt(3, share.export) } catch let v3 as NFSError where v3.kind == .unreachable && [.denied, .notFound].contains(e.kind) { throw e }
             }
         }
     }

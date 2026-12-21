@@ -20,6 +20,7 @@ extension NFSClient {
     /// Sliding window of parallel transfers: the link's bandwidth, not its latency, sets the speed.
     private func slide(_ size: Int64, _ progress: Progress?, _ step: @escaping @Sendable (Int64) async throws -> Int) async throws {
         progress?.totalUnitCount = max(size, 1)
+        if size == 0 { progress?.completedUnitCount = 1 }
         try await withThrowingTaskGroup(of: Int.self) { group in
             var next: Int64 = 0
             func add() {
@@ -142,9 +143,19 @@ extension NFSClient {
         if items.isEmpty { progress?.completedUnitCount = 1 }
     }
 
-    /// Renames, but never over another item. Names differing only in case may be the very same file on a case-insensitive server.
+    /// Renames, but never over another item. Names differing only in case may be the very same file on a case-insensitive server:
+    /// there the listing tells, as it holds the new name only when that's another file.
     public func move(_ from: String, to: String) async throws {
-        if from.lowercased() != to.lowercased(), try await exists(to) { throw NFSError(code: EEXIST, message: "") }
+        guard from != to else { return }
+        func listed(_ path: String) async throws -> Bool {
+            let name = (path as NSString).lastPathComponent
+            return try await list((path as NSString).deletingLastPathComponent).contains { $0.name == name }
+        }
+        if try await from.lowercased() == to.lowercased() ? listed(to) : exists(to) {
+            // With the old name gone this is a second try, and the first worked though its answer got lost.
+            guard try await listed(from) else { return }
+            throw NFSError(code: EEXIST, message: "")
+        }
         try await rename(from, to: to)
     }
 
@@ -242,10 +253,10 @@ public actor NFSPool {
         }
     }
 
-    /// Runs `body`, reconnecting once if the connection turns out to be dead.
+    /// Runs `body`, reconnecting once if the connection turns out to be dead, or its root handle outdated by a change on the server.
     public func run<T: Sendable>(_ share: Share, _ body: @Sendable (NFSClient) async throws -> T) async throws -> T {
         let client = try await client(for: share)
-        do { return try await body(client) } catch let error as NFSError where error.kind == .unreachable {
+        do { return try await body(client) } catch let error as NFSError where error.kind == .unreachable || error.code == ESTALE {
             // Someone else may have replaced it meanwhile: leave theirs alone.
             if let current = try? await open[share.id]?.task.value, current === client { drop(share.id) }
             return try await body(self.client(for: share))

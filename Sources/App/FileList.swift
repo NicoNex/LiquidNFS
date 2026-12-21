@@ -148,13 +148,13 @@ struct FileList: View {
         failure = nil
         do {
             let found = try await Demo.isOn ? Demo.list(share, path) : NFSPool.shared.run(share) { [path] in try await $0.list(path) }
+            try Task.checkCancellation() // a newer load is on its way
             let sorted = found.filter { !$0.name.hasPrefix(".") }.sorted {
                 $0.isDirectory != $1.isDirectory ? $0.isDirectory : $0.name.localizedStandardCompare($1.name) == .orderedAscending
             }
             withAnimation(.smooth) { entries = sorted }
             selected.formIntersection(sorted.map(\.name))
-        } catch is CancellationError {
-        } catch { failure = error.localizedDescription }
+        } catch { if !Task.isCancelled { failure = error.localizedDescription } }
     }
 
     @ViewBuilder private func row(_ entry: NFSEntry) -> some View {

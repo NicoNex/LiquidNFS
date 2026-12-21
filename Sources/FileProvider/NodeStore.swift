@@ -16,6 +16,7 @@ final class NodeStore: @unchecked Sendable {
 
     init(url: URL) throws {
         guard sqlite3_open(url.path, &db) == SQLITE_OK else { throw CocoaError(.fileReadUnknown) }
+        sqlite3_busy_timeout(db, 3000) // an extension instance on its way out may still be writing
         try run("PRAGMA journal_mode=WAL")
         try run("CREATE TABLE IF NOT EXISTS node (id INTEGER PRIMARY KEY AUTOINCREMENT, parent INTEGER, name TEXT, dir INTEGER, size INTEGER, modified REAL, gone REAL, listed INTEGER DEFAULT 0, UNIQUE(parent, name))")
         try run("INSERT OR IGNORE INTO node (id, parent, name, dir, size, modified) VALUES (1, 0, '', 1, 0, 0)")
@@ -116,12 +117,12 @@ final class NodeStore: @unchecked Sendable {
             """, [id, Date().timeIntervalSince1970])
     }
 
-    /// With everything inside, which nothing could find any more.
+    /// Marks as gone what matches, and frees its name for something else: no file has a "/" in it. The row stays, to tell the Files app.
     private func forget(_ condition: String, _ values: [Any]) throws {
-        try run("""
-            WITH RECURSIVE tree(id) AS (SELECT id FROM node WHERE \(condition) UNION SELECT node.id FROM node JOIN tree ON node.parent = tree.id)
-            DELETE FROM node WHERE id IN (SELECT id FROM tree)
-            """, values)
+        for row in try run("SELECT id FROM node WHERE \(condition)", values) {
+            try markGone(row[0] as! Int64)
+            try run("UPDATE node SET name = id || '/' || name WHERE id = ?", [row[0]])
+        }
     }
 
     func move(_ id: Int64, to parent: Int64, name: String) throws {

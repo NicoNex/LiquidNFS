@@ -21,6 +21,8 @@ final class AppModel {
     /// Shares only a forced unmount can bring back, which the user has to allow.
     var stuck: [Share] = []
     #endif
+    /// The last thing asked of each share: the next waits for it, or a mount and an unmount would run together.
+    @ObservationIgnored private var turns: [Share.ID: Task<Void, Never>] = [:]
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private var reconnecting: Task<Void, Never>?
     /// The one that hasn't begun yet.
@@ -57,16 +59,32 @@ final class AppModel {
     func setMounted(_ on: Bool, _ share: Share) {
         guard status(share) != .connecting else { return }
         update(share.id) { $0.mounted = on }
-        Task { on ? await connect(share.id) : await disconnect(share.id) }
+        inTurn(share.id) { on ? await self.connect(share.id) : await self.disconnect(share.id) }
     }
 
-    func setAll(_ on: Bool) { for share in shares where share.mounted != on { setMounted(on, share) } }
+    @discardableResult
+    private func inTurn(_ id: Share.ID, _ work: @escaping () async -> Void) -> Task<Void, Never> {
+        let task = Task { [before = turns[id]] in
+            await before?.value
+            await work()
+        }
+        turns[id] = task
+        return task
+    }
+
+    /// Turning all on also retries the ones that failed.
+    func setAll(_ on: Bool) { for share in shares where share.mounted != on || on && !status(share).isOn { setMounted(on, share) } }
 
     private func connect(_ id: Share.ID) async {
-        guard let share = shares.first(where: { $0.id == id }), status(share) != .connecting else { return }
+        guard let share = shares.first(where: { $0.id == id }), share.mounted, status(share) != .connecting else { return }
         #if os(macOS)
         stuck.removeAll { $0.id == id } // what comes next says whether it still is
         #endif
+        // Deleted, switched off or edited while the server was answering.
+        func outdated() -> Bool {
+            guard let now = shares.first(where: { $0.id == id }) else { return true }
+            return !now.mounted || now.name != share.name || !now.mountsLike(share)
+        }
         // One that is already on stays so while it's checked, or its file list would blink.
         let wasOn = status(share).isOn
         if !wasOn { withAnimation(.smooth) { statuses[id] = .connecting } }
@@ -80,11 +98,14 @@ final class AppModel {
                 (try? await nfs.capacity(), nfs.majorVersion, nfs.servedPath)
             }
             let protocolName = try await Mounter.mount(share, version: version, servedPath: path)
-            // Deleted, switched off or edited while the server was answering.
-            guard let now = shares.first(where: { $0.id == id }), now.mounted, now.name == share.name, now.mountsLike(share) else { return try await Mounter.unmount(share) }
+            if outdated() {
+                do { try await Mounter.unmount(share) } catch { alert = error.localizedDescription }
+                return
+            }
             if protocolName != nil || !wasOn { withAnimation(.smooth) { statuses[id] = .on(protocolName ?? "NFS") } }
             if let found, found.total > 0 { withAnimation(.smooth) { update(id) { $0.capacity = found } } }
         } catch {
+            if outdated() { return }
             let hint = (error as? LocalizedError)?.recoverySuggestion
             withAnimation(.smooth) { statuses[id] = .failed(error.localizedDescription, hint: hint) }
             #if os(macOS)
@@ -122,7 +143,7 @@ final class AppModel {
     private func reconnectNow() async {
         await NFSPool.shared.dropAll()
         await withTaskGroup { group in
-            for share in shares where share.mounted { group.addTask { await self.connect(share.id) } }
+            for share in shares where share.mounted { group.addTask { await self.inTurn(share.id) { await self.connect(share.id) }.value } }
         }
     }
 

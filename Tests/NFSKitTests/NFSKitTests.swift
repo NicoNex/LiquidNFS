@@ -95,7 +95,20 @@ func roundTripAgainstARealServer() async throws {
     #expect(await reader.ahead > 1)
     #expect(try await reader.read(at: Int64(bytes.count) - 10, count: 100) == bytes.suffix(10))
 
-    try await nfs.rename(dir + "/a.bin", to: dir + "/b.bin")
+    // An empty file counts as copied, or the folder it's in would never reach 100%.
+    let empty = local.appendingPathExtension("empty"), progress = Progress()
+    try Data().write(to: empty)
+    try await nfs.upload(empty, to: dir + "/empty", progress: progress)
+    #expect(progress.fractionCompleted == 1)
+    try await nfs.delete(dir + "/empty")
+
+    // Changing only the case works, whether or not the server minds it.
+    try await nfs.move(dir + "/a.bin", to: dir + "/A.bin")
+    #expect(try await nfs.list(dir).map(\.name) == ["A.bin"])
+    // Tried again after its answer got lost, a move that worked isn't a clash.
+    try await nfs.move(dir + "/a.bin", to: dir + "/A.bin")
+    try await nfs.move(dir + "/A.bin", to: dir + "/b.bin")
+    try await nfs.move(dir + "/A.bin", to: dir + "/b.bin")
     try await nfs.delete(dir + "/b.bin")
     try await nfs.delete(dir)
     await #expect(throws: NFSError.self) { try await nfs.stat(dir) }

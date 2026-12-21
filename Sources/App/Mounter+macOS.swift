@@ -11,7 +11,7 @@ enum Mounter {
     }
 
     static func mountPoint(_ share: Share) -> URL {
-        let safe = share.name.replacing("/", with: "-").replacing(":", with: "-").trimmingPrefix(".")
+        let safe = share.name.replacing("/", with: "-").replacing(":", with: "-").trimmingPrefix { $0 == "." } // "..." must not become "..", the folder above
         return URL.homeDirectory.appending(path: "LiquidNFS").appending(path: safe.isEmpty ? share.id.uuidString : String(safe))
     }
 

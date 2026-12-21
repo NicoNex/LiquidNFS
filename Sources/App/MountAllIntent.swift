@@ -8,7 +8,7 @@ struct MountAllIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult {
         #if !WIDGETS
-        AppModel.shared.setAll(!AppModel.shared.allOn)
+        AppModel.shared.setAll(true)
         #endif
         return .result()
     }

@@ -58,8 +58,8 @@ final class Transfers {
         job.task = Task {
             #if os(iOS)
             // A little more time when the user switches app, so a copy needn't start over.
-            let background = UIApplication.shared.beginBackgroundTask()
-            defer { UIApplication.shared.endBackgroundTask(background) }
+            background[id] = UIApplication.shared.beginBackgroundTask { self.endBackground(id) }
+            defer { endBackground(id) }
             #endif
             do { try await work(try await NFSPool.shared.client(for: share), progress) } catch {
                 if !progress.isCancelled, !(error is CancellationError) { AppModel.shared.alert = error.localizedDescription }
@@ -70,6 +70,15 @@ final class Transfers {
         withAnimation(.bouncy) { jobs.append(job) }
         return job
     }
+
+    #if os(iOS)
+    @ObservationIgnored private var background: [Job.ID: UIBackgroundTaskIdentifier] = [:]
+
+    /// Also when the time runs out: iOS kills an app that doesn't give it back.
+    private func endBackground(_ id: Job.ID) {
+        if let task = background.removeValue(forKey: id) { UIApplication.shared.endBackgroundTask(task) }
+    }
+    #endif
 }
 
 /// One line for each transfer, small and out of the way at the bottom: everything else stays in reach.
